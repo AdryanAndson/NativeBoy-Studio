@@ -2396,7 +2396,7 @@ void App::frame() {
 
 // ------------------------------------------------------------------ command line mode
 static int cli_convert(App& app, const std::string& rom, int dframes, int vframes, bool do_export) {
-    auto say = [](const std::string& s) { printf("%s\n", s.c_str()); fflush(stdout); };
+    auto say = [](const std::string& s) { printf("%s\n", s.c_str()); fflush(stdout); plat::trace(s.c_str()); };   // (NB_TRACE: also in a file)
     Project p;
     std::string err;
     plat::make_dirs(app.projects_root());

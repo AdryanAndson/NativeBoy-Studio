@@ -241,11 +241,24 @@ void set_executable(const std::string& path) {
     (void)path;
 #endif
 }
+// folder by folder, file by file (std::filesystem::copy with "recursive" fails on some Windows builds)
 bool copy_tree(const std::string& from, const std::string& to) {
     std::error_code ec;
     fs::create_directories(P(to), ec);
-    fs::copy(P(from), P(to), fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-    return !ec;
+    if (ec) return false;
+    const fs::path src = P(from), dst = P(to);
+    bool ok = true;
+    for (auto it = fs::recursive_directory_iterator(src, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const fs::path rel = it->path().lexically_relative(src);
+        std::error_code e2;
+        if (it->is_directory(e2)) fs::create_directories(dst / rel, e2);
+        else if (it->is_regular_file(e2)) {
+            fs::create_directories((dst / rel).parent_path(), e2);
+            fs::copy_file(it->path(), dst / rel, fs::copy_options::overwrite_existing, e2);
+        }
+        if (e2) ok = false;
+    }
+    return ok && !ec;
 }
 bool remove_tree(const std::string& path) { std::error_code ec; fs::remove_all(P(path), ec); return !ec; }
 std::vector<std::string> list_dir(const std::string& path, bool dirs) {

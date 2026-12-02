@@ -68,12 +68,13 @@ jobs:
           # the whole "Gerar APK no GitHub" path of the Studio, with WinINet, against tests/fake_github.py
           $fg = Start-Process -FilePath python -ArgumentList 'tests/fake_github.py','28090','C:\gh.log' -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 3
-          $env:NB_GITHUB_API = 'http://127.0.0.1:28090'; $env:NB_GITHUB_TOKEN = 'chave-de-teste'
+          $env:NB_GITHUB_API = 'http://127.0.0.1:28090'; $env:NB_GITHUB_TOKEN = 'chave-de-teste'; $env:NB_TRACE = 'C:\apk_trace.txt'
           $rom = "$PWD\tests\roms\botoes_test.gb"
           $p = Start-Process -FilePath C:\NB\NativeBoyStudio.exe -ArgumentList '--convert',"`"$rom`"",'--export','--apk-github','--frames','300','--projects','C:\p2','--games','C:\j2' -Wait -PassThru -RedirectStandardOutput C:\apk_out.txt -RedirectStandardError C:\apk_err.txt
           "código de saída: $($p.ExitCode)"
           Get-Content C:\apk_out.txt, C:\apk_err.txt -ErrorAction SilentlyContinue
-          $tail = (Get-Content C:\apk_out.txt, C:\apk_err.txt -ErrorAction SilentlyContinue | Select-Object -Last 8) -join ' | '
+          Get-Content C:\apk_trace.txt -ErrorAction SilentlyContinue
+          $tail = (Get-Content C:\apk_trace.txt, C:\apk_out.txt, C:\apk_err.txt -ErrorAction SilentlyContinue | Select-Object -Last 8) -join ' | '
           "::notice title=Saída do Studio (APK)::código $($p.ExitCode): $tail"
           "::notice title=Pastas::" + ((Get-ChildItem C:\j2 -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 25 | ForEach-Object { $_.FullName.Replace('C:\j2\','') }) -join ' ; ')
           $reg = Get-ChildItem C:\j2 -Recurse -Filter registro-apk.txt | Select-Object -First 1
