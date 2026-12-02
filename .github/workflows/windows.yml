@@ -83,10 +83,19 @@ jobs:
           Start-Sleep -Seconds 12; Shot "2_studio"
           Stop-Process -Id $s.Id -Force
           $exe = (Get-Content C:\jogo.txt).Trim()
-          $j = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
-          Start-Sleep -Seconds 1; Shot "3_jogo_ligando"
-          Start-Sleep -Seconds 5; Shot "4_jogo_tela_inicial"
-          Stop-Process -Id $j.Id -Force
+          # three ways: normal, without a sound device, with the software renderer (finds out why a window stays black)
+          $variants = @(@{n="normal"; a=$null; r=$null}, @{n="sem_som"; a="dummy"; r=$null}, @{n="software"; a=$null; r="software"})
+          foreach ($v in $variants) {
+            $env:SDL_AUDIODRIVER = $v.a; $env:SDL_RENDER_DRIVER = $v.r
+            $j = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+            Start-Sleep -Seconds 1; Shot ("3_jogo_ligando_" + $v.n)
+            Start-Sleep -Seconds 5; Shot ("4_jogo_tela_inicial_" + $v.n)
+            $j.Refresh(); "JOGO $($v.n): respondendo=$($j.Responding) encerrado=$($j.HasExited)"
+            if (!$j.HasExited) { Stop-Process -Id $j.Id -Force }
+            Start-Sleep -Seconds 1
+          }
+          $env:SDL_AUDIODRIVER = $null; $env:SDL_RENDER_DRIVER = $null
+          Get-ChildItem (Join-Path (Split-Path $exe) "config") -ErrorAction SilentlyContinue | Format-Table Name, Length
           "TESTE WINDOWS OK"
       - uses: actions/upload-artifact@v4
         if: always()
