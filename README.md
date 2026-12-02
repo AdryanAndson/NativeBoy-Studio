@@ -1,4 +1,4 @@
-# NativeBoy Studio 1.19.0
+# NativeBoy Studio 1.19.1
 
 Ferramenta de desktop para **Windows 10/11 x64** e **Linux x64 (Ubuntu/Lubuntu 24.04 ou mais novo)** que analisa ROMs de Game Boy / Game Boy Color, gera projetos editáveis e **recompila estaticamente** o código SM83 para C++, produzindo executáveis nativos (Windows e Linux) que abrem com dois cliques e não precisam da ROM.
 
@@ -46,6 +46,12 @@ Caminhos do jogo que a verificação não alcançou continuam protegidos: se for
 NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
+
+Correções da versão 1.19.1 (gerar APK):
+- Windows: "Gerar APK no GitHub" e "Só criar o projeto Android" falhavam ao copiar o modelo do projeto Android ("Não foi possível copiar o modelo do projeto Android"). A cópia de pastas foi refeita e agora funciona no Windows (testado numa máquina Windows a cada mudança).
+- A primeira geração de cada jogo podia falhar logo depois de criar o repositório ("Não foi possível começar o repositório"), porque o GitHub leva alguns segundos para deixar o repositório novo pronto. Agora o Studio espera.
+- A chave do GitHub colada com espaços ou quebra de linha agora funciona.
+- Cada geração grava um registro detalhado em "Meus Jogos/Android/registro-apk.txt" (sem a chave), citado na mensagem de erro, para ficar fácil saber o que aconteceu.
 
 Novidades da versão 1.19 (ícones, animações e acabamento):
 - Ícones em pixel art desenhados para o NativeBoy (32 ícones 16x16), nítidos em qualquer tamanho e nas cores do tema: abas de modo, menus, botões, títulos de seção, painel do projeto, cartões da tela inicial e seções do menu dos jogos. Os desenhos ficam em tools/icons.py (dá para editar e gerar de novo).
