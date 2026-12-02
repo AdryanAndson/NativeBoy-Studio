@@ -171,6 +171,8 @@ bool build_apk_on_github(const std::string& project_dir, const std::string& toke
     // every error also names the log file
     struct ErrNote { std::string& e; std::string path; ~ErrNote() { if (!e.empty()) { logf("ERRO: " + e); e += "\n\n(Registro completo: " + path + ")"; } } } note{err, logpath};
     Gh gh; gh.token = token;
+    while (!gh.token.empty() && (unsigned char)gh.token.back() <= ' ') gh.token.pop_back();
+    while (!gh.token.empty() && (unsigned char)gh.token.front() <= ' ') gh.token.erase(0, 1);
     // 1. who is this key from
     if (!gh.call("GET", "/user")) { err = gh.err; return false; }
     if (gh.status == 401) { err = "A chave de acesso do GitHub não vale (expirou ou foi digitada errada). Crie outra."; return false; }
@@ -291,7 +293,7 @@ bool build_apk_on_github(const std::string& project_dir, const std::string& toke
     const std::string asset_url = jget(gh.body, "url", at), asset_name = jget(gh.body, "name", at);
     if (asset_url.empty()) { err = "O APK não apareceu em " + res.repo_url + "/releases"; return false; }
     plat::HttpResult r;
-    std::vector<std::string> h = {"Authorization: Bearer " + token, "Accept: application/octet-stream", "User-Agent: NativeBoyStudio"};
+    std::vector<std::string> h = {"Authorization: Bearer " + gh.token, "Accept: application/octet-stream", "User-Agent: NativeBoyStudio"};
     // (GitHub answers with a link to its file storage; the key is not sent there)
     if (!plat::http_request("GET", asset_url, h, "", r, err, false)) return false;
     if (r.status >= 300 && r.status < 400 && !r.location.empty()) { const std::string where = r.location; if (!plat::http_request("GET", where, {"User-Agent: NativeBoyStudio"}, "", r, err, true)) return false; }

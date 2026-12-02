@@ -469,6 +469,10 @@ struct App {
     void run_android(bool apk) {
         Project* p = proj.get();
         std::string root = games_root(), token = gh_token;
+        // (a pasted key often comes with spaces or a line break around it)
+        while (!token.empty() && (unsigned char)token.back() <= ' ') token.pop_back();
+        while (!token.empty() && (unsigned char)token.front() <= ' ') token.erase(0, 1);
+        snprintf(gh_token, sizeof gh_token, "%s", token.c_str());
         if (apk && token.empty()) { error("APK no GitHub", "Cole a chave de acesso do GitHub (token) no campo acima."); return; }
         if (gh_remember) prefs.set("github_token", token); else prefs.set("github_token", "");
         prefs.save();
