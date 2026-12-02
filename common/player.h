@@ -14,6 +14,7 @@
 #include "music.h"
 #include "recorder.h"
 #include "ui_common.h"
+#include <atomic>
 #include <map>
 struct ImDrawList;
 // largest menu size (%): phones have dense screens and need more
@@ -68,6 +69,11 @@ struct GamePlayer {
 
     // audio
     SDL_AudioDeviceID audio = 0;
+    // the sound device is opened on another thread: on some Windows PCs without a sound device, opening
+    // it hangs for a long time, and the game must not freeze with it (it runs silently until it answers)
+    struct AudioOpen { std::atomic<int> done{0}; SDL_AudioDeviceID dev = 0; int rate = 0; };
+    std::shared_ptr<AudioOpen> audio_req;
+    void audio_poll();                   // takes the device once it is open
     // input (0-7 = Game Boy buttons, 8 = turbo A, 9 = turbo B)
     SDL_Scancode keys[10];
     SDL_GameControllerButton padb[10];

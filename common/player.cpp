@@ -1,4 +1,5 @@
 #include "player.h"
+#include <thread>
 #include "platform.h"
 #include "ui_common.h"
 #include "../core/apu.h"
@@ -180,6 +181,17 @@ void GamePlayer::apply_menu_theme() {
     theme_changed = true;
 }
 
+void GamePlayer::audio_poll() {
+    if (!audio_req || !audio_req->done) return;
+    audio = audio_req->dev;
+    if (audio) {
+        m.apu->set_rate(audio_req->rate);
+        music_out.rate = m.apu->sample_rate;
+        SDL_PauseAudioDevice(audio, 0);
+    }
+    audio_req.reset();
+}
+
 bool GamePlayer::start(const std::vector<u8>& rom, const std::string& bd, const std::string& name, NativeResolver* nat, std::string& err) {
     base_dir = bd; game_name = name; native = nat; emulation = nat == nullptr;
     game_id.clear();
@@ -230,14 +242,21 @@ bool GamePlayer::start(const std::vector<u8>& rom, const std::string& bd, const 
     std::vector<u8> sav;
     if (m.cart.info.has_battery && plat::read_file(plat::join(saves_dir(), game_id + ".sav"), sav)) m.load_save_data(sav);
     scenery_load();
-    if (audio == 0) {
-        SDL_AudioSpec want, have;
-        SDL_zero(want);
-        want.freq = 48000; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 1024;
+    if (audio == 0 && !audio_req) {
         plat::trace("abrindo o som");
-        audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
-        plat::trace(audio ? "som aberto" : "sem som");
-        if (audio) { m.apu->set_rate(have.freq); SDL_PauseAudioDevice(audio, 0); }
+        auto req = std::make_shared<AudioOpen>();
+        audio_req = req;
+        std::thread([req] {
+            SDL_AudioSpec want, have;
+            SDL_zero(want); SDL_zero(have);
+            want.freq = 48000; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 1024;
+            req->dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+            req->rate = have.freq;
+            req->done = 1;
+        }).detach();
+        for (int i = 0; i < 30 && !req->done; i++) SDL_Delay(10);   // (a normal PC answers in a few ms)
+        audio_poll();
+        plat::trace(audio ? "som aberto" : audio_req ? "som ainda abrindo (o jogo segue sem som por enquanto)" : "sem som");
     }
     for (int i = 0; i < SDL_NumJoysticks(); i++)
         if (SDL_IsGameController(i)) { SDL_GameController* c = SDL_GameControllerOpen(i); if (c) pads.push_back(c); }
@@ -468,6 +487,7 @@ void GamePlayer::handle_event(const SDL_Event& e) {
 }
 
 void GamePlayer::update() {
+    if (!audio && audio_req) audio_poll();
     if (!running) return;
     ahead_off();                                        // back to the real state before anything else
     // input
