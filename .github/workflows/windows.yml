@@ -62,6 +62,26 @@ jobs:
           Start-Process -FilePath $exe -ArgumentList '--selftest','600','C:\st.json' -WorkingDirectory (Split-Path $exe) -Wait
           Get-Content C:\st.json -Raw | Select-String -Pattern '"identical": *(true|false)|"fallback_rom_instr": *\d+' -AllMatches | ForEach-Object { $_.Matches.Value }
           if (!(Select-String -Path C:\st.json -Pattern '"identical": *true' -Quiet)) { throw "o jogo nativo não ficou idêntico ao original" }
+      - name: Gerar APK pelo GitHub (servidor de teste, caminho do Windows)
+        shell: pwsh
+        run: |
+          # the whole "Gerar APK no GitHub" path of the Studio, with WinINet, against tests/fake_github.py
+          $fg = Start-Process -FilePath python -ArgumentList 'tests/fake_github.py','28090','C:\gh.log' -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          $env:NB_GITHUB_API = 'http://127.0.0.1:28090'; $env:NB_GITHUB_TOKEN = 'chave-de-teste'
+          $rom = "$PWD\tests\roms\botoes_test.gb"
+          $p = Start-Process -FilePath C:\NB\NativeBoyStudio.exe -ArgumentList '--convert',"`"$rom`"",'--export','--apk-github','--frames','300','--projects','C:\p2','--games','C:\j2' -Wait -PassThru
+          "código de saída: $($p.ExitCode)"
+          $reg = Get-ChildItem C:\j2 -Recurse -Filter registro-apk.txt | Select-Object -First 1
+          if ($reg) { Get-Content $reg.FullName }
+          Stop-Process -Id $fg.Id -Force -ErrorAction SilentlyContinue
+          $apk = Get-ChildItem C:\j2 -Recurse -Filter *.apk | Select-Object -First 1
+          if (!$apk) {
+            $last = if ($reg) { (Get-Content $reg.FullName | Select-Object -Last 3) -join ' / ' } else { "sem registro" }
+            "::error title=APK no Windows::falhou: $last"
+            throw "o APK não foi gerado"
+          }
+          "::notice title=APK no Windows::APK gerado pelo caminho do Windows: $($apk.Name) ($($apk.Length) bytes)"
       - name: Abrir o Studio e o jogo e capturar a tela
         shell: pwsh
         run: |
@@ -96,6 +116,7 @@ jobs:
             Start-Sleep -Seconds 1; Shot ("3_jogo_ligando_" + $v.n)
             Start-Sleep -Seconds 5; Shot ("4_jogo_tela_inicial_" + $v.n)
             $j.Refresh(); "JOGO $($v.n): respondendo=$($j.Responding) encerrado=$($j.HasExited)"
+            "::notice title=Jogo no Windows ($($v.n))::respondendo=$($j.Responding) encerrado=$($j.HasExited)"
             if (Test-Path "C:\trace_$($v.n).txt") { Get-Content "C:\trace_$($v.n).txt" | ForEach-Object { "  passo ($($v.n)): $_" } }
             if (!$j.HasExited) { Stop-Process -Id $j.Id -Force }
             Start-Sleep -Seconds 1

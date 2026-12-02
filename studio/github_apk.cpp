@@ -99,6 +99,10 @@ struct Sha1 {
 };
 
 // ------------------------------------------------------------------ GitHub API
+// log of the whole job (without the key), saved next to the APK: what to send when something fails
+static FILE* g_log = nullptr;
+static void logf(const std::string& s) { if (g_log) { fprintf(g_log, "%s\n", s.c_str()); fflush(g_log); } }
+
 struct Gh {
     std::string token;
     int status = 0;
@@ -111,8 +115,11 @@ struct Gh {
         // (NB_GITHUB_API: another address for the API, used by the automatic tests)
         const char* api = getenv("NB_GITHUB_API");
         const std::string url = path.compare(0, 4, "http") == 0 ? path : std::string(api ? api : "https://api.github.com") + path;
-        if (!plat::http_request(method, url, h, json, r, err)) { status = 0; body.clear(); return false; }
+        if (!plat::http_request(method, url, h, json, r, err)) { status = 0; body.clear(); logf(method + " " + path + " -> FALHA: " + err); return false; }
         status = r.status; body = r.body;
+        std::string brief;
+        if (status >= 300) { brief = jget(body, "message"); if (brief.empty()) brief = body.substr(0, 200); }
+        logf(method + " " + (path.size() > 120 ? path.substr(0, 120) + "..." : path) + " -> " + std::to_string(status) + (brief.empty() ? "" : " (" + brief + ")"));
         return true;
     }
     // GitHub's own message for an error ("Bad credentials", "Not Found"...)
@@ -152,8 +159,17 @@ std::string apk_repo_name(const std::string& game) {
 
 bool build_apk_on_github(const std::string& project_dir, const std::string& token, const std::string& repo,
                          const std::string& out_dir, BuildLog& log, ApkResult& res, std::string& err) {
-    auto say = [&](const std::string& s) { if (log.line) log.line(s); };
+    plat::make_dirs(out_dir);
+    const std::string logpath = plat::join(out_dir, "registro-apk.txt");
+    g_log = plat::fopen_utf8(logpath, "w");
+    struct Close { ~Close() { if (g_log) { fclose(g_log); g_log = nullptr; } } } close_log;
+    logf("NativeBoy Studio - APK pelo GitHub");
+    logf("projeto: " + project_dir);
+    logf("repositório: " + repo);
+    auto say = [&](const std::string& s) { logf("> " + s); if (log.line) log.line(s); };
     auto cancelled = [&]() { return log.cancel && log.cancel->load(); };
+    // every error also names the log file
+    struct ErrNote { std::string& e; std::string path; ~ErrNote() { if (!e.empty()) { logf("ERRO: " + e); e += "\n\n(Registro completo: " + path + ")"; } } } note{err, logpath};
     Gh gh; gh.token = token;
     // 1. who is this key from
     if (!gh.call("GET", "/user")) { err = gh.err; return false; }
@@ -170,18 +186,28 @@ bool build_apk_on_github(const std::string& project_dir, const std::string& toke
         if (!gh.call("POST", "/user/repos", "{\"name\":\"" + json_esc(repo) + "\",\"private\":true,\"has_wiki\":false,\"has_projects\":false,"
                                             "\"description\":\"APK gerado pelo NativeBoy Studio (contém dados do jogo: mantenha privado)\"}")) { err = gh.err; return false; }
         if (gh.status != 201) { err = "Não foi possível criar o repositório: " + gh.message() + ". A chave precisa da permissão \"repo\"."; return false; }
+        wait_s(2);                                                    // (give GitHub a moment to set it up)
     } else if (gh.status != 200) { err = "Não foi possível ver o repositório: " + gh.message(); return false; }
     else if (jget(gh.body, "private") != "true") say("Aviso: o repositório " + repo + " é público; o jogo fica visível para todos.");
     // 3. current state of the branch (an empty repository gets its first file first)
+    // (a repository that was just created takes a few seconds to answer for its branch: the first file
+    // is sent once, then the branch is asked for again with pauses)
     std::string head;
-    for (int tries = 0; tries < 2 && head.empty(); tries++) {
+    bool sent_first = false;
+    for (int tries = 0; tries < 12 && head.empty(); tries++) {
+        if (cancelled()) { err = "Cancelado."; return false; }
         if (!gh.call("GET", R + "/git/ref/heads/main")) { err = gh.err; return false; }
         if (gh.status == 200) { size_t at = 0; jget(gh.body, "object", 0, &at); head = jget(gh.body, "sha", at); break; }
-        std::string first; plat::read_text(plat::join(project_dir, "LEIA-ME-ANDROID.txt"), first);
-        if (!gh.call("PUT", R + "/contents/LEIA-ME-ANDROID.txt", "{\"message\":\"Projeto Android do NativeBoy Studio\",\"branch\":\"main\",\"content\":\"" + b64(first) + "\"}")) { err = gh.err; return false; }
-        if (gh.status != 201 && gh.status != 200) { err = "Não foi possível começar o repositório: " + gh.message(); return false; }
+        if (!sent_first) {
+            std::string first; plat::read_text(plat::join(project_dir, "LEIA-ME-ANDROID.txt"), first);
+            if (!gh.call("PUT", R + "/contents/LEIA-ME-ANDROID.txt", "{\"message\":\"Projeto Android do NativeBoy Studio\",\"branch\":\"main\",\"content\":\"" + b64(first) + "\"}")) { err = gh.err; return false; }
+            if (gh.status == 404 && tries < 6) { wait_s(3); continue; }      // (the new repository is not ready yet)
+            if (gh.status != 201 && gh.status != 200 && gh.status != 422) { err = "Não foi possível começar o repositório: " + gh.message(); return false; }
+            sent_first = true;                                       // (422: the file is already there)
+        }
+        wait_s(tries < 3 ? 2 : 4);
     }
-    if (head.empty()) { err = "O repositório não tem o ramo main."; return false; }
+    if (head.empty()) { err = "O repositório " + repo + " não respondeu com o ramo main. Tente de novo em um minuto."; return false; }
     // 4. what is already there (files not changed since the last time are not sent again)
     std::map<std::string, std::string> remote;     // path -> sha
     if (gh.call("GET", R + "/git/trees/" + head + "?recursive=1") && gh.status == 200) {

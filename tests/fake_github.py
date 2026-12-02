@@ -7,6 +7,7 @@ port, logf = int(sys.argv[1]), sys.argv[2]
 fail = len(sys.argv) > 3
 TOKEN = "chave-de-teste"
 repos, blobs, trees, commits, refs = {}, {}, {}, {}, {}
+pending, fresh = {}, set()
 def log(*a):
     with open(logf, "a") as f: f.write(" ".join(str(x) for x in a) + "\n")
 class H(http.server.BaseHTTPRequestHandler):
@@ -37,6 +38,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if rest == "": return self.send(200, {"name": r, "private": True})
         if rest == "/git/ref/heads/main":
             if r not in refs: return self.send(409, {"message": "Git Repository is empty."})
+            # like GitHub: right after the first file the branch takes a moment to appear
+            pending[r] = pending.get(r, 0) + 1
+            if pending[r] <= 2 and r in fresh: return self.send(409, {"message": "Git Repository is empty."})
             return self.send(200, {"ref": "refs/heads/main", "object": {"sha": refs[r], "type": "commit"}})
         m2 = re.match(r"/git/trees/([0-9a-f]+)", rest)
         if m2:
@@ -77,7 +81,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if not self.auth(): return
         b = self.body(); m = re.match(r"/repos/adryan/([^/]+)/contents/(.+)", self.path)
         log("PUT", self.path)
-        r = m.group(1); data = base64.b64decode(b["content"]); bs = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(); blobs[bs] = data
+        r = m.group(1)
+        if r in refs: return self.send(422, {"message": "Invalid request. \"sha\" wasn't supplied."})
+        fresh.add(r)
+        data = base64.b64decode(b["content"]); bs = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(); blobs[bs] = data
         t = {"tree": [{"path": m.group(2), "sha": bs}]}; ts = hashlib.sha1(json.dumps(t).encode()).hexdigest(); trees[ts] = t
         commits["c0" * 20] = {"tree": ts}; refs[r] = "c0" * 20
         return self.send(201, {"content": {"sha": bs}})
