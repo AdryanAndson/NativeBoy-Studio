@@ -12,6 +12,9 @@
 #include <vector>
 
 namespace plat {
+// startup trace for diagnosis: when the environment variable NB_TRACE names a file, each call adds a
+// line with the time in milliseconds (nothing otherwise)
+void trace(const char* what);
 
 std::string exe_dir();                       // folder containing the running executable
 std::string user_data_dir(const std::string& app);   // %LOCALAPPDATA%\app

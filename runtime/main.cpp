@@ -83,7 +83,7 @@ static void save_window(SDL_Window* w, GamePlayer& p) {
 // steps of the start in the Android log (adb logcat -s NativeBoy)
 #define NB_STEP(...) __android_log_print(ANDROID_LOG_INFO, "NativeBoy", __VA_ARGS__)
 #else
-#define NB_STEP(...) ((void)0)
+#define NB_STEP(...) do { char nb_t_[256]; snprintf(nb_t_, sizeof nb_t_, __VA_ARGS__); plat::trace(nb_t_); } while (0)
 #endif
 #ifdef __ANDROID__
 // Android: the game's files (assets/, config/) travel inside the APK. On the first start, and after an
@@ -160,6 +160,7 @@ int main(int argc, char** argv) {
         }
     }
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+    NB_STEP("iniciando SDL");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         plat::message_box(nb_game_name(), std::string("Não foi possível iniciar o vídeo/áudio:\n") + SDL_GetError(), true);
         return 1;
@@ -364,9 +365,7 @@ int main(int argc, char** argv) {
         player.render(ren, area);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), ren);
         SDL_RenderPresent(ren);
-#ifdef __ANDROID__
         { static int shown = 0; if (shown < 3 && ++shown) NB_STEP("quadro %d desenhado", shown); }
-#endif
     }
     save_window(win, player);
     player.stop();

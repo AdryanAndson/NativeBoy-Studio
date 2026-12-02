@@ -29,6 +29,14 @@
 namespace fs = std::filesystem;
 
 namespace plat {
+void trace(const char* what) {
+    static const char* path = getenv("NB_TRACE");
+    if (!path || !*path) return;
+    static FILE* f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "%8u %s\n", (unsigned)SDL_GetTicks(), what);
+    fflush(f);
+}
 
 static fs::path P(const std::string& s) { return fs::u8path(s); }
 static std::string S(const fs::path& p) { auto u = p.u8string(); return std::string(u.begin(), u.end()); }

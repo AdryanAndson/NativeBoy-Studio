@@ -86,15 +86,16 @@ jobs:
           # three ways: normal, without a sound device, with the software renderer (finds out why a window stays black)
           $variants = @(@{n="normal"; a=$null; r=$null}, @{n="sem_som"; a="dummy"; r=$null}, @{n="software"; a=$null; r="software"})
           foreach ($v in $variants) {
-            $env:SDL_AUDIODRIVER = $v.a; $env:SDL_RENDER_DRIVER = $v.r
+            $env:SDL_AUDIODRIVER = $v.a; $env:SDL_RENDER_DRIVER = $v.r; $env:NB_TRACE = "C:\trace_$($v.n).txt"
             $j = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
             Start-Sleep -Seconds 1; Shot ("3_jogo_ligando_" + $v.n)
             Start-Sleep -Seconds 5; Shot ("4_jogo_tela_inicial_" + $v.n)
             $j.Refresh(); "JOGO $($v.n): respondendo=$($j.Responding) encerrado=$($j.HasExited)"
+            if (Test-Path "C:\trace_$($v.n).txt") { Get-Content "C:\trace_$($v.n).txt" | ForEach-Object { "  passo ($($v.n)): $_" } }
             if (!$j.HasExited) { Stop-Process -Id $j.Id -Force }
             Start-Sleep -Seconds 1
           }
-          $env:SDL_AUDIODRIVER = $null; $env:SDL_RENDER_DRIVER = $null
+          $env:SDL_AUDIODRIVER = $null; $env:SDL_RENDER_DRIVER = $null; $env:NB_TRACE = $null
           Get-ChildItem (Join-Path (Split-Path $exe) "config") -ErrorAction SilentlyContinue | Format-Table Name, Length
           "TESTE WINDOWS OK"
       - uses: actions/upload-artifact@v4

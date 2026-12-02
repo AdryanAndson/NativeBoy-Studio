@@ -234,7 +234,9 @@ bool GamePlayer::start(const std::vector<u8>& rom, const std::string& bd, const 
         SDL_AudioSpec want, have;
         SDL_zero(want);
         want.freq = 48000; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 1024;
+        plat::trace("abrindo o som");
         audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        plat::trace(audio ? "som aberto" : "sem som");
         if (audio) { m.apu->set_rate(have.freq); SDL_PauseAudioDevice(audio, 0); }
     }
     for (int i = 0; i < SDL_NumJoysticks(); i++)
