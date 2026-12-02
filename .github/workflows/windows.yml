@@ -1,0 +1,93 @@
+name: windows
+# Builds the Windows installer (on Linux, with MinGW) and then tries it on a real Windows machine:
+# silent install, convert the test ROM with the integrated compiler, run the exported game's self-test,
+# open the Studio and the game and take screenshots (artifact "telas-windows" + small previews in the log).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  instalador:
+    runs-on: ubuntu-24.04
+    env:
+      DEPS: ${{ github.workspace }}/deps
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pacotes do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ mingw-w64 nsis imagemagick p7zip-full libsdl2-dev fonts-dejavu-core curl
+      - name: Dependências fixas
+        run: DEPS=$PWD/deps scripts/fetch_deps.sh
+      - name: Build Windows
+        run: DEPS=$PWD/deps ./build_win.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist/NativeBoyStudio_Setup.exe
+
+  testar-no-windows:
+    needs: instalador
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-windows
+      - name: Instalar (silencioso)
+        shell: pwsh
+        run: |
+          Start-Process -FilePath .\NativeBoyStudio_Setup.exe -ArgumentList '/S','/D=C:\NB' -Wait
+          if (!(Test-Path C:\NB\NativeBoyStudio.exe)) { throw "o instalador não criou C:\NB\NativeBoyStudio.exe" }
+          Get-ChildItem C:\NB | Format-Table Name, Length
+      - name: Converter a ROM de teste com o compilador integrado
+        shell: pwsh
+        run: |
+          $rom = "$PWD\tests\roms\botoes_test.gb"
+          $p = Start-Process -FilePath C:\NB\NativeBoyStudio.exe -ArgumentList '--convert',"`"$rom`"",'--export','--frames','600','--projects','C:\proj','--games','C:\jogos' -Wait -PassThru
+          "código de saída: $($p.ExitCode)"
+          $exe = Get-ChildItem C:\jogos -Recurse -Filter *.exe | Where-Object { $_.Name -notmatch 'Instalar|Desinstalar|unins' } | Select-Object -First 1
+          if (!$exe) { Get-ChildItem C:\jogos, C:\proj -Recurse | Select-Object -First 80 FullName; throw "nenhum executável exportado" }
+          "JOGO: $($exe.FullName)"
+          $exe.FullName | Out-File -Encoding utf8 C:\jogo.txt
+      - name: Autoteste do jogo nativo
+        shell: pwsh
+        run: |
+          $exe = (Get-Content C:\jogo.txt).Trim()
+          Start-Process -FilePath $exe -ArgumentList '--selftest','600','C:\st.json' -WorkingDirectory (Split-Path $exe) -Wait
+          Get-Content C:\st.json -Raw | Select-String -Pattern '"identical": *(true|false)|"fallback_rom_instr": *\d+' -AllMatches | ForEach-Object { $_.Matches.Value }
+          if (!(Select-String -Path C:\st.json -Pattern '"identical": *true' -Quiet)) { throw "o jogo nativo não ficou idêntico ao original" }
+      - name: Abrir o Studio e o jogo e capturar a tela
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force telas | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\telas\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            # small preview in the log (base64 jpg), in case the artifact cannot be downloaded
+            $w = 640; $h = [int]($b.Height * $w / $b.Width)
+            $sm = New-Object System.Drawing.Bitmap $bmp, $w, $h
+            $ms = New-Object System.IO.MemoryStream
+            $sm.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "PREVIA telas/$name.png " + [Convert]::ToBase64String($ms.ToArray())
+            $g.Dispose(); $bmp.Dispose(); $sm.Dispose()
+          }
+          $s = Start-Process -FilePath C:\NB\NativeBoyStudio.exe -PassThru
+          Start-Sleep -Seconds 2; Shot "1_studio_abrindo"
+          Start-Sleep -Seconds 12; Shot "2_studio"
+          Stop-Process -Id $s.Id -Force
+          $exe = (Get-Content C:\jogo.txt).Trim()
+          $j = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+          Start-Sleep -Seconds 1; Shot "3_jogo_ligando"
+          Start-Sleep -Seconds 5; Shot "4_jogo_tela_inicial"
+          Stop-Process -Id $j.Id -Force
+          "TESTE WINDOWS OK"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas-windows
+          path: telas/

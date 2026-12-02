@@ -15,7 +15,7 @@ add_subdirectory(${RAIZ}/SDL2 SDL2)
 file(GLOB JOGO_CPP ${JOGO}/*.cpp)
 set(RUNTIME
     ${NB}/core/machine.cpp ${NB}/core/apu.cpp ${NB}/core/sgb.cpp ${NB}/core/interp.cpp
-    ${NB}/common/platform.cpp ${NB}/common/settings.cpp ${NB}/common/video.cpp ${NB}/common/ui_common.cpp
+    ${NB}/common/platform.cpp ${NB}/common/settings.cpp ${NB}/common/video.cpp ${NB}/common/ui_common.cpp ${NB}/common/ui_icons.cpp
     ${NB}/common/player.cpp ${NB}/common/player_extras.cpp ${NB}/common/console.cpp ${NB}/common/touch.cpp
     ${NB}/common/music.cpp ${NB}/common/recorder.cpp ${NB}/common/link.cpp
     ${NB}/runtime/main.cpp ${NB}/runtime/selftest.cpp

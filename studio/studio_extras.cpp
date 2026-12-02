@@ -103,7 +103,7 @@ void draw_translation_tab(Project& p, const StudioMsg& msg) {
 
     ImGui::TextWrapped("Traduza ou troque os textos do jogo. Os jogos de Game Boy não guardam letras em ASCII: cada jogo tem sua própria "
                        "tabela de letras. O Studio tenta descobrir essa tabela sozinho.");
-    ImGui::SeparatorText("1. Tabela de letras");
+    ui::subsection(ui::IC_TEXT, "1. Tabela de letras");
     if (ImGui::Button("Detectar a tabela sozinho")) { guesses = auto_detect_tables(orig); guessed = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Procura palavras comuns de jogos (START, PRESS, GAME, THE, YOU...) em todas as posições possíveis do alfabeto.\nFunciona com jogos em inglês e outras línguas com o alfabeto latino; jogos em japonês usam outra escrita.");
     if (guessed && guesses.empty()) { ImGui::SameLine(); ImGui::TextColored(X_WARN, "Não achei. Procure por uma palavra que aparece na tela (abaixo)."); }
@@ -173,7 +173,7 @@ void draw_translation_tab(Project& p, const StudioMsg& msg) {
         ImGui::TextDisabled("Tabela: %zu caracteres%s", table.chars.size(), table.ends.empty() ? ", sem fim de texto" : "");
     }
 
-    ImGui::SeparatorText("2. Textos do jogo");
+    ui::subsection(ui::IC_TEXT, "2. Textos do jogo");
     ImGui::BeginDisabled(table.empty());
     ImGui::SetNextItemWidth(120);
     ImGui::SliderInt("Tamanho mínimo", &min_len, 3, 12);
@@ -250,7 +250,7 @@ void draw_translation_tab(Project& p, const StudioMsg& msg) {
         }
     } else ImGui::TextDisabled("Crie a tabela e use \"Extrair textos da ROM\".");
 
-    ImGui::SeparatorText("3. Aplicar");
+    ui::subsection(ui::IC_CHECK, "3. Aplicar");
     ImGui::Checkbox("Mover textos maiores para espaço livre (atualiza os ponteiros do jogo)", &relocate);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Recurso experimental: o Studio procura onde o jogo guarda o endereço do texto e o aponta para o novo lugar.\nTeste as telas com esses textos depois de aplicar.");
     ImGui::Checkbox("Também gravar direto na ROM do projeto (exige converter de novo)", &to_rom);
@@ -303,12 +303,12 @@ void draw_music_tab(Project& p, const StudioMsg& msg) {
     ImGui::TextWrapped("Troque as músicas do jogo por gravações novas (OGG). O jogo guarda o número da música que está tocando "
                        "em um endereço da memória; quando esse número muda, o NativeBoy toca o arquivo correspondente e silencia "
                        "os canais de música originais. Os efeitos sonoros que usam outros canais continuam.");
-    ImGui::SeparatorText("1. Endereço da música atual");
+    ui::subsection(ui::IC_MUSIC, "1. Endereço da música atual");
     ImGui::SetNextItemWidth(90);
     if (ImGui::InputTextWithHint("Endereço (hex)", "C0EF", addr, sizeof addr, ImGuiInputTextFlags_CharsHexadecimal)) save();
     ImGui::TextDisabled("Como achar: Jogar ROM > Menu > Trapaças. Comece uma busca, troque de música no jogo e filtre por \"Mudou\";\n"
                         "volte a uma música já ouvida e filtre por \"Valor atual é este\" com o número anotado. Sobra o endereço.");
-    ImGui::SeparatorText("2. Canais silenciados durante a música nova");
+    ui::subsection(ui::IC_SPEAKER, "2. Canais silenciados durante a música nova");
     for (int i = 0; i < 4; i++) {
         bool on = pack.mute_mask >> i & 1;
         static const char* nm[4] = {"Pulso 1", "Pulso 2", "Onda", "Ruído"};
@@ -319,7 +319,7 @@ void draw_music_tab(Project& p, const StudioMsg& msg) {
     ImGui::SetNextItemWidth(200);
     if (ImGui::SliderInt("Volume da trilha nova", &vol, 10, 200, "%d%%")) pack.volume = vol / 100.f;
     if (ImGui::IsItemDeactivatedAfterEdit()) save();
-    ImGui::SeparatorText("3. Músicas");
+    ui::subsection(ui::IC_MUSIC, "3. Músicas");
     if (ImGui::BeginTable("mus", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("Número", ImGuiTableColumnFlags_WidthFixed, 70);
         ImGui::TableSetupColumn("Arquivo");
@@ -379,7 +379,7 @@ static SDL_Texture* preview_tex(SDL_Renderer* r, const std::string& path, std::s
 void draw_icon_tab(Project& p, const StudioMsg& msg) {
     static std::string c1, c2; static SDL_Texture *t1 = nullptr, *t2 = nullptr; static int w1, h1, w2, h2;
     SDL_Renderer* r = msg.ren;
-    ImGui::SeparatorText("Ícone do jogo");
+    ui::subsection(ui::IC_IMAGE, "Ícone do jogo");
     ImGui::TextWrapped("Aparece no .exe do Windows, na barra de tarefas, na janela e no menu de aplicativos do Linux. "
                        "Sem um ícone escolhido, o Studio cria um a partir de uma tela do próprio jogo.");
     std::string ic = p.path("mods/icone.png");
@@ -396,7 +396,7 @@ void draw_icon_tab(Project& p, const StudioMsg& msg) {
     }
     if (plat::file_exists(ic)) { ImGui::SameLine(); if (ImGui::Button("Usar ícone automático")) plat::remove_file(ic); }
 
-    ImGui::SeparatorText("Tela de abertura");
+    ui::subsection(ui::IC_MONITOR, "Tela de abertura");
     ImGui::TextWrapped("Uma imagem mostrada por 2,5 segundos quando o jogo abre (logo, capa, créditos). Qualquer tecla pula. O jogador pode desligar no menu.");
     std::string sp = p.path("mods/abertura.png");
     if (plat::file_exists(sp)) {
@@ -458,7 +458,7 @@ void draw_achievements_editor(Project& p, const StudioMsg& msg) {
         ImGui::EndTable();
         if (del >= 0) { rows.erase(rows.begin() + del); save(); }
     }
-    ImGui::SeparatorText("Nova conquista");
+    ui::subsection(ui::IC_STAR, "Nova conquista");
     ImGui::SetNextItemWidth(260); ImGui::InputTextWithHint("Nome", "Milionário", nm, sizeof nm);
     ImGui::SetNextItemWidth(420); ImGui::InputTextWithHint("Descrição", "Junte 999 moedas", ds, sizeof ds);
     ImGui::SetNextItemWidth(80); ImGui::InputTextWithHint("Endereço (hex)", "C0A2", ad, sizeof ad, ImGuiInputTextFlags_CharsHexadecimal);
@@ -504,12 +504,12 @@ void draw_debugger(GamePlayer& pl, bool* open) {
     ImGui::EndDisabled();
     if (m.dbg_hit) { ImGui::SameLine(); ImGui::TextColored(X_WARN, "parado no ponto de parada"); }
 
-    ImGui::SeparatorText("Processador");
+    ui::subsection(ui::IC_CONVERT, "Processador");
     ImGui::Text("AF %02X%02X  BC %02X%02X  DE %02X%02X  HL %02X%02X  SP %04X  PC %04X", m.a, m.f, m.b, m.c, m.d, m.e, m.h, m.l, m.sp, m.pc);
     ImGui::Text("Flags %c%c%c%c  IME %d  IE %02X  IF %02X  %s  banco ROM %d  LY %d  quadro %llu",
                 m.f & 0x80 ? 'Z' : '-', m.f & 0x40 ? 'N' : '-', m.f & 0x20 ? 'H' : '-', m.f & 0x10 ? 'C' : '-',
                 m.ime, m.ie, m.iflag, m.halted ? "HALT" : "", m.cart.rom_bank, (int)m.ly, (unsigned long long)m.frames);
-    ImGui::SeparatorText("Código a partir do PC");
+    ui::subsection(ui::IC_TEXT, "Código a partir do PC");
     u16 a = m.pc;
     for (int i = 0; i < 10; i++) {
         u8 b[3] = {rd(m, a), rd(m, (u16)(a + 1)), rd(m, (u16)(a + 2))};
@@ -523,7 +523,7 @@ void draw_debugger(GamePlayer& pl, bool* open) {
         ImGui::PopID();
         a = (u16)(a + len);
     }
-    ImGui::SeparatorText("Pontos de parada");
+    ui::subsection(ui::IC_PAUSE, "Pontos de parada");
     ImGui::SetNextItemWidth(80);
     ImGui::InputTextWithHint("##bp", "0150", bpbuf, sizeof bpbuf, ImGuiInputTextFlags_CharsHexadecimal);
     ImGui::SameLine();
@@ -1467,7 +1467,7 @@ void draw_sprite_editor(Project& p, const StudioMsg& msg) {
 void draw_mod_assistant(Project& p, const StudioMsg& msg, std::string& goto_tab) {
     ImGui::TextWrapped("Escolha o que você quer mudar no jogo. Cada receita faz a mudança aqui mesmo ou abre a ferramenta certa, já explicando o passo a passo. Nada disso exige programar.");
     ImGui::Spacing();
-    auto recipe = [&](const char* title, const char* text) { ImGui::SeparatorText(title); ImGui::TextWrapped("%s", text); };
+    auto recipe = [&](const char* title, const char* text) { ui::subsection(ui::IC_INFO, title); ImGui::TextWrapped("%s", text); };
 
     recipe("Redesenhar um personagem ou o cenário", "Jogue dentro do Studio, clique no personagem e pinte por cima.");
     if (ImGui::Button("Abrir o editor de sprites")) goto_tab = "Editor de sprites";

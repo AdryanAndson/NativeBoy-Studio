@@ -8,7 +8,7 @@ BIN=$1; ROM=$2
 OUT=${OUT:-$(mktemp -d)}; mkdir -p "$OUT"
 H=$(mktemp -d)
 fail() { echo "GUI FALHOU: $1"; kill "$PID" 2>/dev/null; exit 1; }
-HOME=$H XDG_CONFIG_HOME=$H/.config "$BIN" "$ROM" > "$OUT/studio.log" 2>&1 &
+NB_NO_BOOT=1 HOME=$H XDG_CONFIG_HOME=$H/.config "$BIN" "$ROM" > "$OUT/studio.log" 2>&1 &
 PID=$!
 WID=$(timeout 20 xdotool search --sync --name "NativeBoy Studio" | head -1)
 [ -n "$WID" ] || fail "a janela não apareceu"

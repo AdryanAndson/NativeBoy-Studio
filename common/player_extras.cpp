@@ -116,7 +116,7 @@ bool GamePlayer::rewind_jump(size_t back) {
 
 void GamePlayer::draw_timeline_section() {
     if (!cfg.getb("rebobinar", true) || fidelity()) return;
-    ImGui::SeparatorText("Voltar no tempo");
+    ui::subsection(ui::IC_REWIND, "Voltar no tempo");
     if (rw_count == 0) { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("Jogue um pouco: os últimos momentos aparecem aqui para você voltar."); ImGui::PopStyleColor(); return; }
     const size_t cap = rewind_ring.size();
     auto idx_back = [&](size_t back) { return (rw_head + cap - 1 - back) % cap; };
@@ -213,7 +213,7 @@ void GamePlayer::drop_thumb(int slot) {
 }
 
 void GamePlayer::draw_states_section() {
-    ImGui::SeparatorText("Estados salvos");
+    ui::subsection(ui::IC_SAVE, "Estados salvos");
     // (wide enough for "Salvar" and "Carregar" side by side at any menu size)
     const float pad = ImGui::GetStyle().FramePadding.x * 2;
     const float tw = std::max(168.f, (ImGui::CalcTextSize("Carregar").x + pad) * 2 + 8), th = tw * 144.f / 160.f;
@@ -370,7 +370,7 @@ void GamePlayer::draw_cheat_tab() {
             ImGui::EndTable();
         } else if (cands.size() > 200) ImGui::TextDisabled("Filtre mais para ver a lista (até 200 endereços).");
     }
-    ImGui::SeparatorText("Trapaças ativas");
+    ui::subsection(ui::IC_KEY, "Trapaças ativas");
     if (cheats.empty()) ImGui::TextDisabled("Nenhuma.");
     for (size_t i = 0; i < cheats.size(); i++) {
         ImGui::PushID((int)i);
@@ -627,6 +627,7 @@ void GamePlayer::draw_start_screen(const SDL_Rect& area) {
             ry += rh;
         }
     }
+    if (chosen >= 0) ui::sfx(chosen == I_QUIT ? ui::SFX_BACK : ui::SFX_OK);
     switch (chosen) {
     case I_CONT: load_state(0); start_screen = false; break;
     case I_NEW: reset(); start_screen = false; notify(has_auto ? "Novo jogo (o save do cartucho continua valendo)" : "Bom jogo!"); break;

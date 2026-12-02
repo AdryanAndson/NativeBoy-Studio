@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 N=$(pwd)
 if [ -n "${DEPS:-}" ]; then D=$DEPS; elif [ -d "$N/deps" ]; then D=$N/deps; else D=$(cd "$N/.." && pwd)/deps; fi
-VER=1.18.0
+VER=1.19.0
 OUT=$N/build/linux
 PKG=$N/dist/linux/pkg
 APP=$PKG/opt/nativeboy-studio
@@ -14,7 +14,7 @@ build/host_gen_interp core/interp_gen.inc
 INC="$(sdl2-config --cflags) -I$D/imgui -I$D/imgui/backends -I$D/stb -I$N/core -I$N/common -DSDL_MAIN_HANDLED"
 SRCS="studio/main.cpp studio/project.cpp studio/toolchain.cpp studio/translate.cpp studio/studio_extras.cpp studio/perfis.cpp studio/github_apk.cpp recomp/analysis.cpp recomp/codegen.cpp recomp/disasm.cpp
 core/machine.cpp core/apu.cpp core/sgb.cpp core/interp.cpp core/optable.cpp common/platform.cpp common/settings.cpp common/video.cpp
-common/ui_common.cpp common/player.cpp common/player_extras.cpp common/console.cpp common/touch.cpp common/music.cpp common/recorder.cpp common/link.cpp $D/imgui/imgui.cpp $D/imgui/imgui_draw.cpp $D/imgui/imgui_tables.cpp
+common/ui_common.cpp common/ui_icons.cpp common/player.cpp common/player_extras.cpp common/console.cpp common/touch.cpp common/music.cpp common/recorder.cpp common/link.cpp $D/imgui/imgui.cpp $D/imgui/imgui_draw.cpp $D/imgui/imgui_tables.cpp
 $D/imgui/imgui_widgets.cpp $D/imgui/backends/imgui_impl_sdl2.cpp $D/imgui/backends/imgui_impl_sdlrenderer2.cpp"
 pids=""
 for f in $SRCS; do

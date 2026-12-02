@@ -13,6 +13,7 @@
 #include "link.h"
 #include "music.h"
 #include "recorder.h"
+#include "ui_common.h"
 #include <map>
 struct ImDrawList;
 // largest menu size (%): phones have dense screens and need more
@@ -146,6 +147,9 @@ struct GamePlayer {
     // ---- "PC game" layer: title screen, achievements, play time, display modes
     bool start_screen = false, start_load = false;
     int start_sel = 0, start_move = 0; bool start_go = false;   // keyboard / controller on the title screen
+    // sounds and animations of the menus (see feedback()): what changed since the last frame
+    bool last_menu_open = false; int last_menu_tab = -1, last_start_sel = -1; double menu_t0 = 0;
+    void feedback();
     SDL_Texture* title_bg = nullptr; int title_w = 0, title_h = 0;
     SDL_Texture* title_icon = nullptr; bool title_icon_tried = false;   // the game's icon on the title screen
     struct Ach { std::string id, name, desc; gb::u16 addr = 0; int op = 0; int val = 0; bool done = false, armed = false; std::string when; };

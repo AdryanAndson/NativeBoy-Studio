@@ -244,6 +244,7 @@ bool GamePlayer::start(const std::vector<u8>& rom, const std::string& bd, const 
     music_out.rate = m.apu->sample_rate;
     // title screen like a PC game (it also offers "continue"); without it, a simple "continue?" prompt
     start_screen = !in_studio && cfg.getb("tela_inicial", true);
+
     ask_continue = !start_screen && !fidelity() && cfg.getb("continuar", true) && plat::file_exists(state_path(0)) && !in_studio;
     {
         std::string t;
@@ -1176,23 +1177,41 @@ static bool flow_button(const char* label) {
     return ImGui::Button(label);
 }
 
+// sounds and animation timers of the menus: compares with the last frame
+void GamePlayer::feedback() {
+    if (menu_open != last_menu_open) {
+        ui::sfx(menu_open ? ui::SFX_OK : ui::SFX_BACK);
+        if (menu_open) menu_t0 = ui::now();
+        last_menu_open = menu_open;
+        last_menu_tab = menu_tab;
+    } else if (menu_open && menu_tab != last_menu_tab) { ui::sfx(ui::SFX_MOVE); last_menu_tab = menu_tab; }
+    if (start_screen && !menu_open) {
+        if (last_start_sel >= 0 && start_sel != last_start_sel) ui::sfx(ui::SFX_MOVE);
+        last_start_sel = start_sel;
+    }
+}
+
 void GamePlayer::draw_menu(const SDL_Rect& area) {
     if (splash_on || power_state == 1 || power_state == 2) return;
+    feedback();
     if (ask_continue) { draw_continue_prompt(area); return; }
     if (start_screen && !menu_open) { draw_start_screen(area); return; }
     if (!menu_open) { draw_topbar(area); g_menu_was_open = false; return; }
     float uis = std::max(100, std::min(NB_UI_MAX, cfg.geti("escala_interface", 100))) / 100.f;
     // pause screen: the whole window, the game dimmed behind it, sections listed on the left
     static const char* sections[10] = {"Jogo", "Vídeo", "Áudio", "Controles", "Trapaças", "Acessibilidade", "Mods", "Sobre", "Conquistas", "Capturas"};
+    static const ui::Icon sec_icon[10] = {ui::IC_PLAY, ui::IC_MONITOR, ui::IC_SPEAKER, ui::IC_PAD, ui::IC_KEY, ui::IC_EYE, ui::IC_PUZZLE, ui::IC_INFO, ui::IC_STAR, ui::IC_CAMERA};
     const int* order = MENU_ORDER;
     const bool opening = !g_menu_was_open;
     g_menu_was_open = true;
     if (want_tab >= 0 && want_tab < 10) menu_tab = want_tab;
     ImGui::SetNextWindowPos(ImVec2((float)area.x, (float)area.y), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2((float)area.w, (float)area.h), ImGuiCond_Always);
+    const float appear = ui::ease_out((float)((ui::now() - menu_t0) / 0.2));   // the menu fades in
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.2f + 0.8f * appear);
     {   // the game dimmed behind the menu: the shell of the theme, slightly see-through
         ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-        bg.w = ui::theme_gb ? 0.95f : 0.90f;
+        bg.w = (ui::theme_gb ? 0.95f : 0.90f) * (0.3f + 0.7f * appear);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, bg);
     }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
@@ -1249,13 +1268,15 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             const bool sel = menu_tab == i;
             if (k) ImGui::SameLine(0, 6);
             ImGui::PushID(i);
-            ImGui::PushStyleColor(ImGuiCol_Button, sel ? ImGui::GetStyle().Colors[ImGuiCol_ButtonActive] : ImVec4(0.18f, 0.16f, 0.32f, 1));
+            ImGui::PushStyleColor(ImGuiCol_Button, sel ? ImGui::GetStyle().Colors[ImGuiCol_ButtonActive] : ImGui::GetStyle().Colors[ImGuiCol_FrameBg]);
             if (sel && (opening || want_tab >= 0)) { ImGui::SetKeyboardFocusHere(); ImGui::SetScrollHereX(0.5f); }
             ImVec2 p0 = ImGui::GetCursorScreenPos();
-            const float bw = ImGui::CalcTextSize(sections[i]).x + 34;
-            if (ImGui::Button("##s", ImVec2(bw, ImGui::GetTextLineHeight() + 14))) menu_tab = i;
-            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p0.x + 12, p0.y + (ImGui::GetTextLineHeight() + 14) / 2), 5.f * uis, ui::accent(k));
-            ImGui::GetWindowDrawList()->AddText(ImVec2(p0.x + 24, p0.y + 7), ImGui::GetColorU32(ImGuiCol_Text), sections[i]);
+            const float is = ui::icon_size(ImGui::GetTextLineHeight());
+            const float bh = std::max(ImGui::GetTextLineHeight(), is) + 14;
+            const float bw = ImGui::CalcTextSize(sections[i]).x + is + 26;
+            if (ImGui::Button("##s", ImVec2(bw, bh))) menu_tab = i;
+            ui::draw_icon(ImGui::GetWindowDrawList(), ImVec2(p0.x + 8, p0.y + (bh - is) / 2), sec_icon[i], is, 0, ui::accent(k));
+            ImGui::GetWindowDrawList()->AddText(ImVec2(p0.x + 16 + is, p0.y + (bh - ImGui::GetTextLineHeight()) / 2), ImGui::GetColorU32(ImGuiCol_Text), sections[i]);
             ImGui::PopStyleColor();
             ImGui::PopID();
         }
@@ -1271,10 +1292,12 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
         ImGui::PushID(i);
         if (sel) ImGui::PushStyleColor(ImGuiCol_Header, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
         if (sel && (opening || want_tab >= 0)) ImGui::SetKeyboardFocusHere();   // the keyboard / controller focus follows the current section
-        if (ImGui::Selectable("##s", sel, 0, ImVec2(0, ImGui::GetTextLineHeight() + 14))) menu_tab = i;
+        const float is = ui::icon_size(ImGui::GetTextLineHeight());
+        const float rh = std::max(ImGui::GetTextLineHeight(), is) + 14;
+        if (ImGui::Selectable("##s", sel, 0, ImVec2(0, rh))) menu_tab = i;
         if (sel) ImGui::PopStyleColor();
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p0.x + 12, p0.y + (ImGui::GetTextLineHeight() + 14) / 2), 5.f * uis, ui::accent(k));
-        ImGui::GetWindowDrawList()->AddText(ImVec2(p0.x + 26, p0.y + 7), ImGui::GetColorU32(ImGuiCol_Text), sections[i]);
+        ui::draw_icon(ImGui::GetWindowDrawList(), ImVec2(p0.x + 6 + (sel ? 3.f : 0.f), p0.y + (rh - is) / 2), sec_icon[i], is, 0, ui::accent(k));
+        ImGui::GetWindowDrawList()->AddText(ImVec2(p0.x + 16 + is, p0.y + (rh - ImGui::GetTextLineHeight()) / 2), ImGui::GetColorU32(ImGuiCol_Text), sections[i]);
         ImGui::PopID();
     }
     ImGui::Spacing();
@@ -1306,7 +1329,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             if (!in_studio) { ImGui::SameLine(); if (ImGui::Button("Tela inicial", ImVec2(bwd, 0))) { save_state(0); start_screen = true; menu_open = false; } }
             draw_timeline_section();
             draw_states_section();
-            ImGui::SeparatorText("Outros");
+            ui::subsection(ui::IC_GEAR, "Outros");
             if (ImGui::Button("Capturar tela (F12)")) screenshot();
             if (flow_button(gif.on() ? "Parar GIF (F6)" : "Gravar GIF (F6)")) { toggle_gif(); menu_open = false; }
             if (flow_button(video.on() ? "Parar vídeo (F7)" : "Gravar vídeo com som (F7)")) { toggle_video(); menu_open = false; }
@@ -1316,7 +1339,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("Atalhos: Esc/F1 menu, F5 salvar estado, F8 carregar, F6 gravar GIF, F7 gravar vídeo, F11 tela cheia, F12 captura, P pausa, Tab acelerar, Backspace voltar no tempo");
             ImGui::PopStyleColor();
-            ImGui::SeparatorText("Cabo link (2 jogadores pela rede ou pela internet)");
+            ui::subsection(ui::IC_PAD, "Cabo link (2 jogadores pela rede ou pela internet)");
             draw_link_section(uis);
             if (m.cart.info.has_rumble) {
                 bool vb = cfg.getb("vibracao", true);
@@ -1328,7 +1351,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             
         }
         if (tab("Vídeo", 1)) {
-            ImGui::SeparatorText("Visual do aparelho");
+            ui::subsection(ui::IC_CART, "Visual do aparelho");
             {
                 static const char* vc_ids[] = {"desligado", "gb", "gbc", "auto"};
                 static const char* vc_names[] = {"Desligado (janela normal)", "Clássico (estilo Game Boy)", "Color (estilo Game Boy Color)", "Automático: em pé vira o aparelho"};
@@ -1359,7 +1382,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ao abrir: a tela acende, o nome NativeBoy desce e toca um som curto. Ao fechar: a tela apaga.");
                 if (anim) { ImGui::SameLine(); bool snd = cfg.getb("animacao_som", true); if (ImGui::Checkbox("com som", &snd)) { cfg.set("animacao_som", snd ? "1" : "0"); cfg.save(); } }
             }
-            ImGui::SeparatorText("Imagem");
+            ui::subsection(ui::IC_MONITOR, "Imagem");
             if (fid) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Modo fidelidade ativo: imagem original em escala inteira.");
             ImGui::BeginDisabled(fid);
             bool fs = cfg.getb("fullscreen", false);
@@ -1398,7 +1421,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             static const char* win_names[] = {"320x288 (2x)", "480x432 (3x)", "640x576 (4x)", "800x720 (5x)", "960x864 (6x)", "1280x1152 (8x)"};
             if (combo_setting(cfg, "Tamanho da janela", "janela", win_ids, win_names, 6, "4")) want_fullscreen_toggle = false;
             if (!in_studio) {
-                ImGui::SeparatorText("Janela");
+                ui::subsection(ui::IC_MONITOR, "Janela");
                 bool ps = cfg.getb("pausar_sem_foco", true);
                 if (ImGui::Checkbox("Pausar quando a janela fica em segundo plano", &ps)) { cfg.set("pausar_sem_foco", ps ? "1" : "0"); cfg.save(); }
                 bool hm = cfg.getb("esconder_mouse", true);
@@ -1409,7 +1432,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 if (ImGui::Checkbox("Barra de atalhos ao passar o mouse no topo", &bar)) { cfg.set("barra_superior", bar ? "1" : "0"); cfg.save(); }
                 ImGui::TextDisabled("Dois cliques na imagem: tela cheia. A janela lembra o tamanho e a posição.");
             }
-            ImGui::SeparatorText("Laterais da tela (janela maior que o jogo)");
+            ui::subsection(ui::IC_IMAGE, "Laterais da tela (janela maior que o jogo)");
             static const char* side_ids[] = {"desfocado", "bordas", "moldura", "imagem", "preto"};
             static const char* side_names[] = {"Luz ambiente (imagem do jogo desfocada)", "Estender as bordas do jogo", "Moldura de console",
                                                "Imagem de fundo (capa)", "Preto"};
@@ -1439,14 +1462,14 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 }
             }
             if (m.cart.info.sgb_flag == 0x03 && !m.cart.info.cgb_supported) {
-                ImGui::SeparatorText("Super Game Boy");
+                ui::subsection(ui::IC_MONITOR, "Super Game Boy");
                 bool sg = cfg.getb("sgb", true);
                 if (ImGui::Checkbox("Recursos de Super Game Boy (cores e moldura feitas pelo jogo)", &sg)) { cfg.set("sgb", sg ? "1" : "0"); cfg.save(); reset(); want_resize = true; }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Este jogo foi feito com suporte ao Super Game Boy: ele mesmo define paletas para cada tela e uma moldura.\nMudar esta opção reinicia o jogo.");
                 bool sb = cfg.getb("sgb_borda", true);
                 if (ImGui::Checkbox("Mostrar a moldura do Super Game Boy", &sb)) { cfg.set("sgb_borda", sb ? "1" : "0"); cfg.save(); want_resize = true; }
             }
-            ImGui::SeparatorText("Efeitos modernos");
+            ui::subsection(ui::IC_STAR, "Efeitos modernos");
             {
                 bool sh = cfg.getb("sombra_sprites", false);
                 if (ImGui::Checkbox("Sombra sob os personagens", &sh)) { cfg.set("sombra_sprites", sh ? "1" : "0"); cfg.save(); apply_settings(); }
@@ -1466,7 +1489,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("As partes mais claras da imagem ganham um brilho suave em volta, como em jogos modernos.");
                 ImGui::TextDisabled("Para bordas arredondadas em alta definição, escolha o filtro xBR 4x acima.");
             }
-            ImGui::SeparatorText("Melhorias");
+            ui::subsection(ui::IC_STAR, "Melhorias");
             bool ws = cfg.getb("widescreen", false);
             if (ImGui::Checkbox("Tela widescreen 16:9 (experimental)", &ws)) { cfg.set("widescreen", ws ? "1" : "0"); cfg.save(); apply_settings(); want_resize = true; }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mostra 48 pixels a mais de cada lado, lidos do mapa de fundo do jogo.\nEm jogos com rolagem, as bordas podem mostrar trechos ainda não carregados.");
@@ -1535,7 +1558,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 bool cc = cfg.getb("correcao_cor", true);
                 if (ImGui::Checkbox("Correção de cor do LCD do GBC", &cc)) { cfg.set("correcao_cor", cc ? "1" : "0"); cfg.save(); apply_settings(); }
             }
-            ImGui::SeparatorText("Gráficos em alta definição");
+            ui::subsection(ui::IC_IMAGE, "Gráficos em alta definição");
             std::vector<std::string> opts = {"(nenhum)"};
             for (auto& p : hd_packs) opts.push_back(p);
             std::string cur = cfg.get("pacote_hd", "");
@@ -1566,7 +1589,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             }
             ImGui::EndDisabled();
             ImGui::Text("Saída: %d Hz, estéreo%s", m.apu->sample_rate, audio ? "" : " (nenhum dispositivo de áudio encontrado)");
-            ImGui::SeparatorText("Trilha remasterizada");
+            ui::subsection(ui::IC_MUSIC, "Trilha remasterizada");
             if (music.empty()) ImGui::TextDisabled("Este jogo não tem trilha remasterizada (o criador pode adicionar no NativeBoy Studio).");
             else {
                 bool tn = cfg.getb("trilha_nova", true);
@@ -1575,7 +1598,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                                     music_active ? music.files[music_last].c_str() : "música original");
                 if (!music_out.error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", music_out.error.c_str());
             }
-            ImGui::SeparatorText("Gravar o áudio");
+            ui::subsection(ui::IC_SPEAKER, "Gravar o áudio");
             if (!wav.on()) {
                 if (ImGui::Button("Gravar áudio em WAV")) {
                     std::string dir = captures_dir(); plat::make_dirs(dir);
@@ -1593,7 +1616,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
         }
         if (tab("Controles", 3)) {
             {   // touch screens (phones, tablets, PCs with a touch screen)
-                ImGui::SeparatorText("Controles de toque");
+                ui::subsection(ui::IC_PAD, "Controles de toque");
                 static const char* tq_ids[] = {"auto", "sempre", "nunca"};
                 static const char* tq_names[] = {"Automático (aparecem ao tocar na tela)", "Sempre visíveis", "Nunca"};
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
@@ -1641,7 +1664,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             ImGui::SetNextItemWidth(std::min(220.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
             if (ImGui::SliderInt("Velocidade do turbo", &thz, 5, 30, "%d toques/s")) cfg.seti("turbo_hz", thz);
             if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
-            ImGui::SeparatorText("Voltar no tempo e acelerar");
+            ui::subsection(ui::IC_REWIND, "Voltar no tempo e acelerar");
             bool rw = cfg.getb("rebobinar", true);
             if (ImGui::Checkbox("Permitir voltar no tempo", &rw)) { cfg.set("rebobinar", rw ? "1" : "0"); cfg.save(); rewind_clear(); }
             ImGui::SameLine(); ImGui::TextDisabled("(segure Backspace ou o gatilho esquerdo LT/L2)");
@@ -1661,7 +1684,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             if (ImGui::SliderInt("Velocidade acelerada", &sp, 2, 10, "%dx")) cfg.seti("velocidade_rapida", sp);
             if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
             ImGui::SameLine(); ImGui::TextDisabled("(segure Tab ou o gatilho direito RT/R2)");
-            ImGui::SeparatorText("Menu pelo controle");
+            ui::subsection(ui::IC_PAD, "Menu pelo controle");
             ImGui::TextDisabled("Abrir: botão Guia/Home ou Select+Start. Navegar: direcional. Confirmar: A. Voltar: B. Fechar: Start.\nTrocar de aba: LB/RB (L1/R1).");
             ImGui::Text("Controles conectados: %d", (int)pads.size());
             for (auto* p : pads) ImGui::BulletText("%s", SDL_GameControllerName(p) ? SDL_GameControllerName(p) : "Controle");
@@ -1701,6 +1724,10 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                     }
                 }
             }
+            if (!in_studio) {
+                bool so = cfg.getb("sons_menu", true);
+                if (ImGui::Checkbox("Sons dos menus", &so)) { cfg.set("sons_menu", so ? "1" : "0"); cfg.save(); ui::sfx_enable(so); if (so) ui::sfx(ui::SFX_OK); }
+            }
             int ui = cfg.geti("escala_interface", 100);
             ImGui::SetNextItemWidth(std::min(220.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
             if (ImGui::SliderInt("Tamanho do menu", &ui, 100, NB_UI_MAX, "%d%%")) cfg.seti("escala_interface", ui);
@@ -1734,7 +1761,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             if (ImGui::Button("Reiniciar com os mods selecionados")) { reset(); menu_open = false; }
             ImGui::SameLine();
             if (ImGui::Button("Abrir pasta de mods")) plat::open_in_explorer(plat::join(base_dir, "assets/mods"));
-            if (!mods_log.empty()) { ImGui::SeparatorText("Registro"); ImGui::TextUnformatted(mods_log.c_str()); }
+            if (!mods_log.empty()) { ui::subsection(ui::IC_TEXT, "Registro"); ImGui::TextUnformatted(mods_log.c_str()); }
             
         }
         if (tab("Sobre", 7)) {
@@ -1782,4 +1809,5 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
     want_tab = -1;
     ImGui::End();
     ImGui::PopFont();
+    ImGui::PopStyleVar();
 }

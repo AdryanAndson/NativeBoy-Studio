@@ -379,9 +379,11 @@ bool GamePlayer::power_render(SDL_Renderer* r, const SDL_Rect& scr) {
     if (!power_t0) power_t0 = SDL_GetTicks();
     const Uint32 t = SDL_GetTicks() - power_t0;
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    const bool classic = con.on ? con.style == 0 : false;
-    const SDL_Color off = classic ? SDL_Color{56, 64, 50, 255} : SDL_Color{14, 14, 18, 255};
-    const SDL_Color lit = classic ? SDL_Color{168, 184, 120, 255} : SDL_Color{236, 236, 240, 255};
+    // the screen colours of the theme (GB: the green glass; GB Color: a pale screen)
+    const ui::Pal& P = ui::pal();
+    auto sc = [](ImU32 c) { return SDL_Color{(Uint8)(c & 0xFF), (Uint8)((c >> 8) & 0xFF), (Uint8)((c >> 16) & 0xFF), 255}; };
+    const SDL_Color off = ui::theme_gb ? sc(P.lcd[1]) : SDL_Color{14, 14, 18, 255};
+    const SDL_Color lit = ui::theme_gb ? sc(P.lcd[3]) : SDL_Color{236, 234, 244, 255};
     if (power_state == 1) {
         const Uint32 total = 2500;
         if (t >= total) { power_state = 0; return false; }
@@ -413,31 +415,36 @@ bool GamePlayer::power_render(SDL_Renderer* r, const SDL_Rect& scr) {
     return true;
 }
 
-// the name falling into place and the five dots (ImGui, over the screen colour drawn above)
+// the name falling into place in pixel letters, then five coloured blocks (ImGui, over the screen colour)
 void GamePlayer::power_labels(const SDL_Rect& scr) {
     if (power_state != 1 || !power_t0) return;
     const Uint32 t = SDL_GetTicks() - power_t0;
-    if (t < 600 || t > 2450) return;
+    if (t < 300 || t > 2450) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const bool classic = con.on ? con.style == 0 : false;
-    const float fs = scr.h * 0.16f;
-    ImFont* f = ImGui::GetFont();
-    const char* name = "NativeBoy";
-    ImVec2 sz = f->CalcTextSizeA(fs, FLT_MAX, 0, name);
-    float p = std::min(1.f, (t - 600) / 850.f);
-    p = 1 - (1 - p) * (1 - p) * (1 - p);                         // eases into place
-    const float yend = scr.y + scr.h * 0.40f - sz.y / 2, ystart = scr.y - sz.y;
-    float a = t > 2250 ? std::max(0.f, 1 - (t - 2250) / 200.f) : 1.f;
-    const ImU32 col = classic ? IM_COL32(40, 50, 40, (int)(255 * a)) : IM_COL32(60, 44, 130, (int)(255 * a));
-    dl->PushClipRect(ImVec2((float)scr.x, (float)scr.y), ImVec2((float)(scr.x + scr.w), (float)(scr.y + scr.h)), true);
-    dl->AddText(f, fs, ImVec2(scr.x + (scr.w - sz.x) / 2, ystart + (yend - ystart) * p), col, name);
+    const ImVec2 a0((float)scr.x, (float)scr.y), a1((float)(scr.x + scr.w), (float)(scr.y + scr.h));
+    // faint rows of the LCD and the glow, once the screen is warm
+    if (t > 700) ui::lcd_glass(dl, a0, a1);
+    if (t < 600) return;
+    const char* name = "NATIVEBOY";
+    float fs = std::max(8.f, std::floor(scr.w * 0.75f / (9.f * 8.f)) * 8.f);   // (8-pixel grid)
+    ImVec2 sz = ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, name);
+    const float p = std::min(1.f, (t - 600) / 850.f);              // drops at a steady speed, like the old boot screens
+    const float yend = std::round(scr.y + scr.h * 0.42f - sz.y / 2), ystart = scr.y - sz.y;
+    const float a = t > 2250 ? std::max(0.f, 1 - (t - 2250) / 200.f) : 1.f;
+    const ImU32 ink = ui::theme_gb ? ui::pal().lcd[0] : IM_COL32(52, 40, 110, 255);
+    const ImU32 col = (ink & 0x00FFFFFF) | ((ImU32)(255 * a) << 24);
+    dl->PushClipRect(a0, a1, true);
+    dl->AddText(ui::font_pixel, fs, ImVec2(std::round(scr.x + (scr.w - sz.x) / 2), std::round(ystart + (yend - ystart) * p)), col, name);
+    const float bs = std::max(4.f, std::round(fs * 0.4f));
     for (int i = 0; i < 5; i++) {
         const Uint32 ti = 1450 + i * 70;
         if (t < ti) break;
         const float g = std::min(1.f, (t - ti) / 120.f) * a;
-        ImU32 ac = ui::accent(i);
+        ImU32 ac = ui::theme_gb ? (i % 2 ? ui::pal().lcd[1] : ui::pal().lcd[0]) : ui::accent(i);
         ac = (ac & 0x00FFFFFF) | ((ImU32)(255 * g) << 24);
-        dl->AddCircleFilled(ImVec2(scr.x + scr.w / 2 + (i - 2) * fs * 0.42f, yend + sz.y + fs * 0.45f), fs * 0.13f * (0.6f + 0.4f * g), ac);
+        const float cx = std::round(scr.x + scr.w / 2 + (i - 2) * bs * 1.8f), cy = std::round(yend + sz.y + fs * 0.7f);
+        const float h2 = bs / 2 * (0.6f + 0.4f * g);
+        dl->AddRectFilled(ImVec2(cx - h2, cy - h2), ImVec2(cx + h2, cy + h2), ac);
     }
     dl->PopClipRect();
 }

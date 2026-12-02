@@ -7,6 +7,7 @@
 #include <SDL.h>
 #include <string>
 #include "imgui.h"
+#include "ui_icons.h"
 
 namespace ui {
 // Loads the text font (Latin-1: Portuguese accents) plus the pixel fonts used for titles.
@@ -62,8 +63,10 @@ void section(const char* text);
 void stripe(ImDrawList* dl, float x0, float x1, float y, float h = 3.f);
 // power light
 void led(ImDrawList* dl, ImVec2 center, float r, bool on = true);
-// a small "screen" (inset bezel + LCD) rectangle; returns the inner rectangle
+// a small "screen" (inset bezel + LCD with faint scanlines and a soft glow)
 void lcd_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding = 8.f);
+// only the scanlines + glow over a rectangle that already has a screen colour
+void lcd_glass(ImDrawList* dl, ImVec2 a, ImVec2 b);
 // button that looks like the round A/B keys (label under it)
 bool key_button(const char* id, const char* label, float radius, bool b_key = false);
 // pill button like START / SELECT
@@ -71,6 +74,53 @@ bool pill_button(const char* label, ImVec2 size = ImVec2(0, 0));
 
 // Windows 10/11: title bar in the theme colours (dark or light, and the shell colour on Windows 11)
 void title_bar(SDL_Window* w);
+// ------------------------------------------------------------------ pixel-art icons
+// size is rounded down to a multiple of 16 (every dot stays square); 0 = the text height
+float icon_size(float size = 0);
+// fill = the light parts (0: the theme's), shade = the second colour (0: the theme's accent)
+void draw_icon(ImDrawList* dl, ImVec2 p, Icon ic, float size = 0, ImU32 fill = 0, ImU32 shade = 0);
+// an icon at the cursor, as an item
+void icon(Icon ic, float size = 0, ImU32 fill = 0, ImU32 shade = 0);
+// button with an icon before the label (size.x = 0: fits; -1: whole width)
+bool icon_button(Icon ic, const char* label, ImVec2 size = ImVec2(0, 0), bool primary = false);
+// menu item with an icon in front
+bool menu_item(Icon ic, const char* label, const char* shortcut = nullptr, bool selected = false, bool enabled = true);
+// section heading with an icon
+void section(Icon ic, const char* text);
+// lighter heading inside a screen (icon + rounded pixel font + thin line)
+void subsection(Icon ic, const char* text);
+// list of steps: a check when done, the number in a little box when not; returns nothing
+void stepper(const char* const* names, const bool* done, int n);
+// a status line with its icon: level 0 ok, 1 warning, 2 error, 3 info
+void status_line(int level, const char* text);
+
+// ------------------------------------------------------------------ sounds of the menus
+// short square-wave sounds made here (own audio device, low volume); nothing if audio is unavailable
+enum Sfx { SFX_MOVE, SFX_OK, SFX_BACK, SFX_BOOT, SFX_ERROR };
+void sfx(Sfx s);
+void sfx_enable(bool on);
+bool sfx_enabled();
+
+// ------------------------------------------------------------------ "power on" animation
+// The name drops down the little green screen, a two-note chime plays and the picture fades in.
+// Any key / click skips it. Drawn on the foreground of the whole window.
+struct Boot {
+    double t0 = -1;
+    bool skip = false, chimed = false;
+    std::string title = "NATIVEBOY", subtitle;
+    void start() { t0 = -1; skip = false; chimed = false; active_ = true; }
+    bool active() const { return active_; }
+    void draw();            // call every frame after NewFrame (it reads the input itself)
+private:
+    bool active_ = false;
+};
+
+// ------------------------------------------------------------------ animation
+// 0..1 eased progress of a timer that starts when "key" changes (fades, slides)
+float ease_out(float t);
+// time in seconds (for blinking / pulsing)
+double now();
+
 inline ImTextureRef tex_ref(SDL_Texture* t) { return ImTextureRef((ImTextureID)(intptr_t)t); }
 // key-name helpers for remapping
 std::string key_name(SDL_Scancode sc);

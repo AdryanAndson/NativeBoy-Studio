@@ -1,4 +1,4 @@
-# NativeBoy Studio 1.18.0
+# NativeBoy Studio 1.19.0
 
 Ferramenta de desktop para **Windows 10/11 x64** e **Linux x64 (Ubuntu/Lubuntu 24.04 ou mais novo)** que analisa ROMs de Game Boy / Game Boy Color, gera projetos editáveis e **recompila estaticamente** o código SM83 para C++, produzindo executáveis nativos (Windows e Linux) que abrem com dois cliques e não precisam da ROM.
 
@@ -46,6 +46,16 @@ Caminhos do jogo que a verificação não alcançou continuam protegidos: se for
 NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
+
+Novidades da versão 1.19 (ícones, animações e acabamento):
+- Ícones em pixel art desenhados para o NativeBoy (32 ícones 16x16), nítidos em qualquer tamanho e nas cores do tema: abas de modo, menus, botões, títulos de seção, painel do projeto, cartões da tela inicial e seções do menu dos jogos. Os desenhos ficam em tools/icons.py (dá para editar e gerar de novo).
+- Animações:
+  - Abertura do Studio: o nome desce na telinha verde, toca um sinal de duas notas e a tela aparece. Qualquer tecla ou clique pula; dá para desligar em Ferramentas > Geral.
+  - "Ligar o aparelho" dos jogos refeito: tela verde do tema com linhas de LCD, nome em letras pixeladas e blocos coloridos.
+  - Troca de tela no Studio e abertura do menu de pausa com transição suave; LED piscando enquanto o Studio trabalha; botões que "afundam" ao apertar.
+- Sons curtos nos menus dos jogos (mover, confirmar, voltar), feitos pelo próprio programa; dá para desligar em Opções > Acessibilidade.
+- Telas do Studio com acabamento novo: etapas do Converter com marcas de concluído, relatório com ícones de ok/aviso/erro, botões com ícones e subtítulos com ícone em todas as telas (inclusive nas opções dos jogos). Enquanto uma tarefa roda, a tela mostra um cartão de progresso em forma de telinha LCD, e os detalhes ficam no painel "Registro de atividades".
+- Teste automático no Windows (GitHub): a cada mudança, uma máquina Windows instala o Studio, converte um jogo com o compilador integrado, roda o autoteste do executável e tira capturas da tela.
 
 Novidades da versão 1.18 (visual clássico, painéis e mais código nativo):
 - Dois temas novos, inspirados nos portáteis clássicos, no Studio e nos jogos convertidos:

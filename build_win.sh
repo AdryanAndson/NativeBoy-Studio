@@ -27,8 +27,8 @@ fi
 cat > "$OUT/studio.rc" <<RC
 1 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 1,18,0,0
-PRODUCTVERSION 1,18,0,0
+FILEVERSION 1,19,0,0
+PRODUCTVERSION 1,19,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -36,9 +36,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "NativeBoy"
       VALUE "FileDescription", "NativeBoy Studio"
-      VALUE "FileVersion", "1.18.0"
+      VALUE "FileVersion", "1.19.0"
       VALUE "ProductName", "NativeBoy Studio"
-      VALUE "ProductVersion", "1.18.0"
+      VALUE "ProductVersion", "1.19.0"
       VALUE "OriginalFilename", "NativeBoyStudio.exe"
     END
   END
@@ -53,7 +53,7 @@ RC
 # 3. compile Studio
 SRCS="studio/main.cpp studio/project.cpp studio/toolchain.cpp studio/translate.cpp studio/studio_extras.cpp studio/perfis.cpp studio/github_apk.cpp recomp/analysis.cpp recomp/codegen.cpp recomp/disasm.cpp
 core/machine.cpp core/apu.cpp core/sgb.cpp core/interp.cpp core/optable.cpp common/platform.cpp common/settings.cpp common/video.cpp
-common/ui_common.cpp common/player.cpp common/player_extras.cpp common/console.cpp common/touch.cpp common/music.cpp common/recorder.cpp common/link.cpp $D/imgui/imgui.cpp $D/imgui/imgui_draw.cpp $D/imgui/imgui_tables.cpp
+common/ui_common.cpp common/ui_icons.cpp common/player.cpp common/player_extras.cpp common/console.cpp common/touch.cpp common/music.cpp common/recorder.cpp common/link.cpp $D/imgui/imgui.cpp $D/imgui/imgui_draw.cpp $D/imgui/imgui_tables.cpp
 $D/imgui/imgui_widgets.cpp $D/imgui/backends/imgui_impl_sdl2.cpp $D/imgui/backends/imgui_impl_sdlrenderer2.cpp"
 pids=""
 for f in $SRCS; do
@@ -91,7 +91,7 @@ cp $D/stb/stb_image.h $D/stb/stb_image_write.h $D/stb/stb_vorbis.c "$STAGE/sdk/s
 cp -r $SDL/include/SDL2 "$STAGE/sdk/SDL2/include/"
 cp $SDL/lib/libSDL2.dll.a "$STAGE/sdk/SDL2/lib/"
 cp $SDL/bin/SDL2.dll "$STAGE/sdk/SDL2/bin/"
-echo "1.18.0-$(cat core/*.cpp core/*.h common/*.cpp common/*.h runtime/*.cpp | md5sum | cut -c1-8)" > "$STAGE/sdk/VERSION"
+echo "1.19.0-$(cat core/*.cpp core/*.h common/*.cpp common/*.h runtime/*.cpp | md5sum | cut -c1-8)" > "$STAGE/sdk/VERSION"
 # toolchain: w64devkit (GCC) without the debugger, Fortran and editor
 mkdir -p "$STAGE/toolchain"
 cp -r $D/w64/w64devkit "$STAGE/toolchain/w64devkit"

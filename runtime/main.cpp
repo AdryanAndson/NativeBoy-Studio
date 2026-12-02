@@ -249,6 +249,7 @@ int main(int argc, char** argv) {
     for (auto& kv : pre.kv) if (kv.first == "fidelity" || kv.first == "fullscreen") player.cfg.set(kv.first, kv.second);
     player.apply_settings();
     player.apply_menu_theme();
+    ui::sfx_enable(player.cfg.getb("sons_menu", true));
     nb_user_init(player.m);
     NB_STEP("jogo iniciado");
     if (player.cfg.getb("fullscreen", false)) set_fullscreen(win, player, true);

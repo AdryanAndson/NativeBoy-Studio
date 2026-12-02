@@ -1,4 +1,5 @@
 #include "ui_common.h"
+#include "imgui_internal.h"
 #include "platform.h"
 #include <algorithm>
 #include <cmath>
@@ -290,10 +291,116 @@ void led(ImDrawList* dl, ImVec2 c, float r, bool on) {
     dl->AddCircleFilled(ImVec2(c.x - r * 0.35f, c.y - r * 0.35f), r * 0.35f, IM_COL32(255, 255, 255, on ? 150 : 40));
 }
 
+void lcd_glass(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    // faint horizontal lines (like the rows of dots of a small LCD) and a light glow at the top
+    dl->PushClipRect(a, b, true);
+    for (float y = std::floor(a.y) + 1; y < b.y; y += 3) dl->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), IM_COL32(0, 0, 0, 14));
+    const float gh = (b.y - a.y) * 0.45f;
+    dl->AddRectFilledMultiColor(a, ImVec2(b.x, a.y + gh), IM_COL32(255, 255, 255, 34), IM_COL32(255, 255, 255, 34), IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0));
+    dl->PopClipRect();
+}
+
 void lcd_frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding) {
     const ImU32 bezel = theme_gb ? IM_COL32(86, 88, 104, 255) : IM_COL32(32, 30, 44, 255);
     dl->AddRectFilled(a, b, bezel, rounding);
-    dl->AddRectFilled(ImVec2(a.x + 6, a.y + 6), ImVec2(b.x - 6, b.y - 6), P.lcd[3], rounding * 0.4f);
+    const ImVec2 ia(a.x + 6, a.y + 6), ib(b.x - 6, b.y - 6);
+    dl->AddRectFilled(ia, ib, P.lcd[3], rounding * 0.4f);
+    lcd_glass(dl, ia, ib);
+}
+
+// ------------------------------------------------------------------ sounds
+static SDL_AudioDeviceID sfx_dev = 0;
+static bool sfx_on = true, sfx_failed = false;
+void sfx_enable(bool on) { sfx_on = on; }
+bool sfx_enabled() { return sfx_on; }
+void sfx(Sfx kind) {
+    if (!sfx_on || sfx_failed) return;
+    const int rate = 44100;
+    if (!sfx_dev) {
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { sfx_failed = true; return; }
+        SDL_AudioSpec want = {}, got = {};
+        want.freq = rate; want.format = AUDIO_F32SYS; want.channels = 1; want.samples = 512;
+        sfx_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
+        if (!sfx_dev || got.format != AUDIO_F32SYS || got.channels != 1) { if (sfx_dev) SDL_CloseAudioDevice(sfx_dev); sfx_dev = 0; sfx_failed = true; return; }
+        SDL_PauseAudioDevice(sfx_dev, 0);
+    }
+    std::vector<float> buf;
+    // a pulse wave note with a quick decay (the sound of the little handheld's square channels)
+    auto note = [&](float hz, float ms, float vol, float duty = 0.25f, float decay = 6.f) {
+        const int n = (int)(rate * ms / 1000.f);
+        for (int i = 0; i < n; i++) {
+            const float t = (float)i / rate, ph = std::fmod(t * hz, 1.f);
+            const float env = std::exp(-decay * (float)i / n) * std::min(1.f, i / 60.f);
+            buf.push_back((ph < duty ? 1.f : -1.f) * vol * env);
+        }
+    };
+    switch (kind) {
+    case SFX_MOVE: note(1760, 28, 0.10f, 0.5f, 3.f); break;
+    case SFX_OK: note(1318.5f, 45, 0.11f); note(1975.5f, 70, 0.11f); break;
+    case SFX_BACK: note(1318.5f, 45, 0.10f); note(880, 70, 0.10f); break;
+    case SFX_ERROR: note(220, 120, 0.12f, 0.5f, 2.f); break;
+    case SFX_BOOT: note(1046.5f, 85, 0.13f, 0.5f, 0.5f); note(2093, 600, 0.13f, 0.5f, 4.5f); break;
+    }
+    if (SDL_GetQueuedAudioSize(sfx_dev) > rate * sizeof(float)) SDL_ClearQueuedAudio(sfx_dev);   // (never pile up)
+    SDL_QueueAudio(sfx_dev, buf.data(), (Uint32)(buf.size() * sizeof(float)));
+}
+
+// ------------------------------------------------------------------ "power on" animation
+void Boot::draw() {
+    if (!active_) return;
+    if (t0 < 0) t0 = now();
+    ImGuiIO& io = ImGui::GetIO();
+    double t = now() - t0;
+    // any key, button or click: straight to the fade-out
+    if (!skip && t > 0.15 && (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+                              ImGui::IsKeyPressed(ImGuiKey_Space) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart))) {
+        skip = true; t0 = now() - 1.95; t = 1.95;
+    }
+    const double DROP = 0.25, LAND = 1.15, HOLD = 1.95, END = 2.35;
+    if (t >= END) { active_ = false; return; }
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImDrawList* dl = ImGui::GetForegroundDrawList(vp);
+    const float fade = t < HOLD ? 1.f : 1.f - (float)((t - HOLD) / (END - HOLD));
+    auto al = [&](ImU32 c, float k = 1.f) { return (c & 0x00FFFFFF) | ((ImU32)(((c >> 24) & 0xFF) * fade * k) << 24); };
+    const ImVec2 A = vp->Pos, B(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y);
+    // the shell, then the screen frame in the middle
+    const ImU32 body = theme_gb ? P.shell : IM_COL32((P.shell & 0xFF) * 3 / 10, ((P.shell >> 8) & 0xFF) * 3 / 10, ((P.shell >> 16) & 0xFF) * 3 / 10, 255);
+    dl->AddRectFilled(A, B, al(body));
+    const float W = std::min(560.f, vp->Size.x * 0.7f), H = std::min(300.f, vp->Size.y * 0.5f);
+    const ImVec2 c(vp->Pos.x + vp->Size.x / 2, vp->Pos.y + vp->Size.y / 2);
+    const ImVec2 fa(c.x - W / 2, c.y - H / 2), fb(c.x + W / 2, c.y + H / 2);
+    dl->AddRectFilled(ImVec2(fa.x + 4, fa.y + 6), ImVec2(fb.x + 4, fb.y + 6), al(IM_COL32(0, 0, 0, 60)), 14);
+    dl->AddRectFilled(fa, fb, al(theme_gb ? IM_COL32(86, 88, 104, 255) : IM_COL32(28, 26, 40, 255)), 14);
+    ui::stripe(dl, fa.x + 20, fb.x - 20, fa.y + 12, 2.f);
+    const ImVec2 la(fa.x + 44, fa.y + 34), lb(fb.x - 44, fb.y - 34);
+    // the screen lights up during the first moments
+    const float on = (float)std::min(1.0, t / DROP);
+    const ImVec4 l3 = ImGui::ColorConvertU32ToFloat4(P.lcd[3]), l0 = ImGui::ColorConvertU32ToFloat4(P.lcd[1]);
+    const ImU32 glass = ImGui::ColorConvertFloat4ToU32(ImVec4(l0.x + (l3.x - l0.x) * on, l0.y + (l3.y - l0.y) * on, l0.z + (l3.z - l0.z) * on, 1.f));
+    dl->AddRectFilled(la, lb, al(glass), 3);
+    // power light
+    const ImVec2 lc(fa.x + 22, (la.y + lb.y) / 2);
+    dl->AddCircleFilled(lc, 9, al(IM_COL32(232, 40, 52, 50)));
+    dl->AddCircleFilled(lc, 4.5f, al(t > 0.05 ? P.led : IM_COL32(90, 30, 34, 255)));
+    // the name drops from the top of the screen to the middle
+    float fs = 8.f * std::max(2.f, std::floor((lb.x - la.x) / (8.f * (float)title.size() * 1.25f)));
+    fs = std::min(fs, 40.f);
+    const ImVec2 ts = font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, title.c_str());
+    const float y_end = (la.y + lb.y) / 2 - ts.y / 2 - (subtitle.empty() ? 0 : fs * 0.5f);
+    const float k = t < DROP ? 0.f : (float)std::min(1.0, (t - DROP) / (LAND - DROP));
+    const float y = la.y - ts.y + (y_end - (la.y - ts.y)) * k;    // linear, like the old boot screens
+    dl->PushClipRect(la, lb, true);
+    dl->AddText(font_pixel, fs, ImVec2(c.x - ts.x / 2, std::round(y)), al(P.lcd[0]), title.c_str());
+    if (t >= LAND && !subtitle.empty()) {
+        const float sf = std::max(8.f, std::round(fs * 0.4f / 8.f) * 8.f);
+        const ImVec2 ss = font_pixel->CalcTextSizeA(sf, FLT_MAX, 0, subtitle.c_str());
+        const float a2 = (float)std::min(1.0, (t - LAND) / 0.25);
+        dl->AddText(font_pixel, sf, ImVec2(c.x - ss.x / 2, y_end + ts.y + sf * 0.9f), al(P.lcd[1], a2), subtitle.c_str());
+    }
+    dl->PopClipRect();
+    lcd_glass(dl, la, lb);
+    if (t >= LAND && !chimed) { chimed = true; if (!skip) sfx(SFX_BOOT); }
+    (void)io;
 }
 
 bool key_button(const char* id, const char* label, float r, bool b_key) {
@@ -352,6 +459,170 @@ void title_bar(SDL_Window* w) {
     (void)w;
 #endif
 }
+
+// ------------------------------------------------------------------ icons
+float icon_size(float size) {
+    if (size <= 0) size = ImGui::GetTextLineHeight();
+    return std::max(16.f, std::floor(size / 16.f + 0.25f) * 16.f);
+}
+
+void draw_icon(ImDrawList* dl, ImVec2 p, Icon ic, float size, ImU32 fill, ImU32 shade) {
+    if (ic < 0 || ic >= IC_COUNT) return;
+    const float k = icon_size(size) / 16.f;
+    p.x = std::floor(p.x); p.y = std::floor(p.y);
+    const float alpha = ImGui::GetStyle().Alpha;
+    auto fade = [&](ImU32 c) { return (c & 0x00FFFFFF) | ((ImU32)(((c >> 24) & 0xFF) * alpha) << 24); };
+    const ImU32 ink = fade(theme_gb ? IM_COL32(8, 24, 32, 255) : IM_COL32(16, 12, 30, 255));
+    const ImU32 lit = fade(fill ? fill : theme_gb ? IM_COL32(248, 250, 240, 255) : IM_COL32(246, 242, 255, 255));
+    const ImU32 shd = fade(shade ? shade : theme_gb ? P.lcd[2] : accent(3));
+    for (int y = 0; y < 16; y++) {
+        const char* row = icon_rows[ic][y];
+        int x = 0;
+        while (x < 16) {                                       // runs of one colour: one rectangle each
+            const char c = row[x];
+            int e = x + 1;
+            while (e < 16 && row[e] == c) e++;
+            if (c != '.') {
+                const ImU32 col = c == '#' ? ink : c == '+' ? shd : lit;
+                dl->AddRectFilled(ImVec2(p.x + x * k, p.y + y * k), ImVec2(p.x + e * k, p.y + (y + 1) * k), col);
+            }
+            x = e;
+        }
+    }
+}
+
+void icon(Icon ic, float size, ImU32 fill, ImU32 shade) {
+    const float s = icon_size(size);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(s, s));
+    draw_icon(ImGui::GetWindowDrawList(), p, ic, s, fill, shade);
+}
+
+bool icon_button(Icon ic, const char* label, ImVec2 size, bool primary) {
+    ImGuiContext& g = *GImGui;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float is = icon_size(ImGui::GetTextLineHeight());
+    const char* end = ImGui::FindRenderedTextEnd(label);
+    const ImVec2 ts = ImGui::CalcTextSize(label, end);
+    const float gap = ts.x > 0 ? 7.f : 0.f;
+    const float h = std::max(ImGui::GetFrameHeight(), is + 8);
+    float w = size.x > 0 ? size.x : size.x < 0 ? ImGui::GetContentRegionAvail().x : st.FramePadding.x * 2 + is + gap + ts.x;
+    ImGui::PushID(label);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton("b", ImVec2(w, size.y > 0 ? size.y : h));
+    const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    const bool disabled = (g.CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 q(p.x + w, p.y + (size.y > 0 ? size.y : h));
+    ImVec4 bg = st.Colors[act ? ImGuiCol_ButtonActive : hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button];
+    if (primary) bg = theme_gb ? (act ? ImVec4(0.30f, 0.62f, 0.42f, 1) : hov ? ImVec4(0.58f, 0.80f, 0.50f, 1) : ImVec4(0.53f, 0.75f, 0.44f, 1))
+                               : ImGui::ColorConvertU32ToFloat4(act ? P.shell_dark : hov ? P.shell_light : accent(2));
+    bg.w *= st.Alpha * (disabled ? st.DisabledAlpha : 1.f);
+    // a little press: the key goes down 1 pixel
+    const float dy = act ? 1.f : 0.f;
+    if (!act && !disabled) dl->AddRectFilled(ImVec2(p.x, p.y + 2), ImVec2(q.x, q.y + 2), IM_COL32(0, 0, 0, theme_gb ? 40 : 70), st.FrameRounding);
+    dl->AddRectFilled(ImVec2(p.x, p.y + dy), ImVec2(q.x, q.y + dy), ImGui::ColorConvertFloat4ToU32(bg), st.FrameRounding);
+    if (st.FrameBorderSize > 0) dl->AddRect(ImVec2(p.x, p.y + dy), ImVec2(q.x, q.y + dy), ImGui::GetColorU32(ImGuiCol_Border), st.FrameRounding);
+    const float cw = is + gap + ts.x;
+    const float x0 = size.x != 0 ? p.x + std::max(st.FramePadding.x, (w - cw) / 2) : p.x + st.FramePadding.x;
+    const float cy = (p.y + q.y) / 2 + dy;
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, st.Alpha * (disabled ? st.DisabledAlpha : 1.f));
+    draw_icon(dl, ImVec2(x0, cy - is / 2), ic, is);
+    ImU32 tc = ImGui::GetColorU32(ImGuiCol_Text);
+    if (primary) tc = theme_gb ? IM_COL32(8, 24, 32, 255) : IM_COL32(255, 255, 255, 255);
+    if (disabled) tc = (tc & 0x00FFFFFF) | ((ImU32)(((tc >> 24) & 0xFF) * st.DisabledAlpha) << 24);
+    dl->AddText(ImVec2(x0 + is + gap, cy - ts.y / 2), tc, label, end);
+    ImGui::PopStyleVar();
+    ImGui::PopID();
+    return pressed;
+}
+
+bool menu_item(Icon ic, const char* label, const char* shortcut, bool selected, bool enabled) {
+    const float is = 16.f;
+    const float sp = ImGui::CalcTextSize(" ").x;
+    std::string padded(std::max(1, (int)std::ceil((is + 8) / std::max(1.f, sp))), ' ');
+    padded += label;
+    const bool r = ImGui::MenuItem(padded.c_str(), shortcut, selected, enabled);
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (enabled ? 1.f : ImGui::GetStyle().DisabledAlpha));
+    draw_icon(ImGui::GetWindowDrawList(), ImVec2(a.x, (a.y + b.y) / 2 - is / 2), ic, is);
+    ImGui::PopStyleVar();
+    return r;
+}
+
+void section(Icon ic, const char* text) {
+    ImGui::Spacing();
+    const float is = 16.f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    push_pixel(0.95f);
+    const float lh = ImGui::GetTextLineHeight();
+    ImGui::SetCursorScreenPos(ImVec2(p.x + is + 8, p.y + std::max(0.f, (is - lh) / 2)));
+    ImGui::TextUnformatted(text);
+    pop_font();
+    draw_icon(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + std::min(0.f, (lh - is) / 2)), ic, is);
+    ImVec2 q = ImGui::GetCursorScreenPos();
+    q.x = p.x;
+    const float w = ImGui::GetContentRegionAvail().x;
+    stripe(ImGui::GetWindowDrawList(), q.x, q.x + std::min(w, 260.f), std::max(q.y, p.y + is + 2) - 2, 2.f);
+    ImGui::SetCursorScreenPos(ImVec2(q.x, std::max(q.y, p.y + is + 4)));
+    ImGui::Dummy(ImVec2(1, theme_gb ? 6 : 3));
+}
+
+void subsection(Icon ic, const char* text) {
+    ImGui::Spacing();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float is = 16.f;
+    push_head(1.05f);
+    const float lh = ImGui::GetTextLineHeight();
+    const float h = std::max(lh, is);
+    draw_icon(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + (h - is) / 2), ic, is);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + is + 8, p.y + (h - lh) / 2));
+    ImGui::TextUnformatted(text);
+    const float tx = ImGui::GetItemRectMax().x;
+    pop_font();
+    const float x1 = p.x + ImGui::GetContentRegionAvail().x + (ImGui::GetCursorScreenPos().x - p.x);
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(tx + 10, p.y + h / 2), ImVec2(std::max(tx + 10, x1), p.y + h / 2), ImGui::GetColorU32(ImGuiCol_Separator), 1.f);
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + 6));
+}
+
+void stepper(const char* const* names, const bool* done, int n) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float row = std::max(ImGui::GetTextLineHeight(), 16.f) + 8;
+    const ImU32 ok = theme_gb ? P.lcd[1] : accent(2);
+    for (int i = 0; i < n; i++) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const ImVec2 c(p.x + 10, p.y + row / 2);
+        if (i + 1 < n) dl->AddLine(ImVec2(c.x, c.y + 10), ImVec2(c.x, c.y + row - 10), done[i] && done[i + 1] ? ok : ImGui::GetColorU32(ImGuiCol_Separator), 2.f);
+        if (done[i]) {
+            dl->AddRectFilled(ImVec2(c.x - 10, c.y - 10), ImVec2(c.x + 10, c.y + 10), ok, theme_gb ? 2.f : 6.f);
+            draw_icon(dl, ImVec2(c.x - 8, c.y - 8), IC_CHECK, 16, IM_COL32(255, 255, 255, 255));
+        } else {
+            dl->AddRect(ImVec2(c.x - 9, c.y - 9), ImVec2(c.x + 9, c.y + 9), ImGui::GetColorU32(ImGuiCol_TextDisabled), theme_gb ? 2.f : 6.f, 0, 1.5f);
+            char num[4]; snprintf(num, sizeof num, "%d", i + 1);
+            const ImVec2 ns = font_pixel->CalcTextSizeA(8, FLT_MAX, 0, num);
+            dl->AddText(font_pixel, 8, ImVec2(std::round(c.x - ns.x / 2), std::round(c.y - ns.y / 2)), ImGui::GetColorU32(ImGuiCol_TextDisabled), num);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x + 30, p.y + (row - ImGui::GetTextLineHeight()) / 2));
+        if (done[i]) ImGui::TextUnformatted(names[i]); else ImGui::TextDisabled("%s", names[i]);
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + row));
+    }
+    ImGui::Dummy(ImVec2(1, 2));
+}
+
+void status_line(int level, const char* text) {
+    static const Icon ics[4] = {IC_CHECK, IC_WARN, IC_CLOSE, IC_INFO};
+    const ImVec4 cols[4] = {P.ok, P.warn, P.err, P.info};
+    const int l = std::max(0, std::min(3, level));
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    draw_icon(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + 1), ics[l], 16, ImGui::ColorConvertFloat4ToU32(cols[l]));
+    ImGui::SetCursorScreenPos(ImVec2(p.x + 24, p.y));
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+}
+
+float ease_out(float t) { t = std::max(0.f, std::min(1.f, t)); return 1 - (1 - t) * (1 - t) * (1 - t); }
+double now() { return SDL_GetTicks64() / 1000.0; }
 
 std::string key_name(SDL_Scancode sc) { const char* n = SDL_GetScancodeName(sc); return n && *n ? n : "?"; }
 SDL_Scancode key_from_name(const std::string& s) { return SDL_GetScancodeFromName(s.c_str()); }

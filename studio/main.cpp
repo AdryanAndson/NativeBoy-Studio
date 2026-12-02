@@ -24,7 +24,7 @@
 #include <map>
 #include <memory>
 
-#define NB_VERSION "1.18.0"
+#define NB_VERSION "1.19.0"
 #ifdef _WIN32
 #define NB_PLAT "Windows x64"
 #define NB_TOOLCHAIN "GCC (w64devkit, incluído)"
@@ -202,6 +202,8 @@ struct App {
     bool want_about = false, want_shortcuts = false;
     SDL_Rect play_area = {0, 0, 0, 0};      // where the game is drawn (the work panel, last frame)
     float ui_scale = 1.0f;                   // "Tamanho da interface" (font size)
+    ui::Boot boot;                           // "power on" animation at start
+    int last_screen = -1; double screen_t0 = 0;   // fade of the work panel when the mode changes
     void draw_menubar();
     void draw_brandbar(float y, float h);
     void draw_statusbar(float y, float h);
@@ -519,11 +521,12 @@ struct App {
     void draw_modify();
     void draw_settings();
     void draw_job_panel(float height);
+    void draw_job_area(float height);      // compact card when the log panel is open, the full log otherwise
     void draw_report(const Report& r);
     void draw_dialogs();
 };
 
-static bool big_card(const char* id, const char* title, const char* desc, const char* tag, ImVec4 accent, ImVec2 size) {
+static bool big_card(const char* id, const char* title, const char* desc, const char* tag, ImVec4 accent, ImVec2 size, ui::Icon ic = ui::IC_CART) {
     ImGui::PushID(id);
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool clicked = ImGui::InvisibleButton("card", size);
@@ -538,6 +541,7 @@ static bool big_card(const char* id, const char* title, const char* desc, const 
         dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), IM_COL32(86, 88, 104, 255), r);
         dl->AddRectFilled(ImVec2(p.x + 8, p.y + 8), ImVec2(p.x + size.x - 8, p.y + size.y - 8), hov ? P.card_hover : P.card, 3);
         dl->AddRectFilled(ImVec2(p.x + 8, p.y + 8), ImVec2(p.x + 14, p.y + size.y - 8), ac, 2);
+        ui::lcd_glass(dl, ImVec2(p.x + 8, p.y + 8), ImVec2(p.x + size.x - 8, p.y + size.y - 8));
         ui::led(dl, ImVec2(p.x + size.x - 18, p.y + size.y - 18), 4.f, hov);
     } else {
         dl->AddRectFilled(ImVec2(p.x + 2, p.y + 5), ImVec2(p.x + size.x + 2, p.y + size.y + 5), IM_COL32(0, 0, 0, 80), r);
@@ -547,14 +551,17 @@ static bool big_card(const char* id, const char* title, const char* desc, const 
     }
     float fs = ui::base_size;
     const float x0 = p.x + 30;
-    dl->AddText(ui::font_pixel, fs * 1.05f, ImVec2(x0, p.y + 26), P.card_text, title);
+    // the icon, a little bigger when the mouse is over the card
+    const float isz = ui::icon_size(32);
+    ui::draw_icon(dl, ImVec2(x0, p.y + 18 - (hov ? 2.f : 0.f)), ic, isz, 0, ac);
+    dl->AddText(ui::font_pixel, fs * 1.05f, ImVec2(x0 + isz + 12, p.y + 26), P.card_text, title);
     if (tag && *tag) {
         ImVec2 ts = ui::font_pixel->CalcTextSizeA(fs * 0.62f, FLT_MAX, 0, tag);
         ImVec2 tp(p.x + size.x - ts.x - 32, p.y + 26);
         dl->AddRectFilled(ImVec2(tp.x - 8, tp.y - 6), ImVec2(tp.x + ts.x + 8, tp.y + ts.y + 6), ui::theme_gb ? P.lcd[0] : ac, ui::theme_gb ? 2.f : 8.f);
         dl->AddText(ui::font_pixel, fs * 0.62f, tp, ui::theme_gb ? P.lcd[3] : IM_COL32(255, 255, 255, 255), tag);
     }
-    dl->AddText(ui::font_text, fs * 0.95f, ImVec2(x0, p.y + 34 + fs * 1.6f), P.card_dim, desc, nullptr, size.x - 70);
+    dl->AddText(ui::font_text, fs * 0.95f, ImVec2(x0, p.y + 26 + isz), P.card_dim, desc, nullptr, size.x - 70);
     ImGui::PopID();
     return clicked;
 }
@@ -603,8 +610,8 @@ void App::draw_menubar() {
     if (!ImGui::BeginMainMenuBar()) return;
     const bool busy = job.running;
     if (ImGui::BeginMenu("Arquivo")) {
-        if (ImGui::MenuItem("Abrir ROM...", "Ctrl+O", false, !busy)) { if (choose_rom()) ask_action = true; }
-        if (ImGui::MenuItem("Abrir projeto...", "Ctrl+Shift+O", false, !busy)) { std::string d = plat::folder_dialog("Selecione a pasta do projeto"); if (!d.empty()) open_project(d); }
+        if (ui::menu_item(ui::IC_CART, "Abrir ROM...", "Ctrl+O", false, !busy)) { if (choose_rom()) ask_action = true; }
+        if (ui::menu_item(ui::IC_FOLDER, "Abrir projeto...", "Ctrl+Shift+O", false, !busy)) { std::string d = plat::folder_dialog("Selecione a pasta do projeto"); if (!d.empty()) open_project(d); }
         if (ImGui::BeginMenu("Projetos recentes", !busy)) {
             auto rec = recent();
             int n = 0;
@@ -619,29 +626,29 @@ void App::draw_menubar() {
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Abrir pasta do projeto", "Ctrl+Shift+E", false, proj != nullptr)) plat::open_in_explorer(proj->dir);
-        if (ImGui::MenuItem("Abrir pasta Meus Jogos")) { plat::make_dirs(games_root()); plat::open_in_explorer(games_root()); }
-        if (ImGui::MenuItem("Fechar projeto", "Ctrl+W", false, proj && !busy)) { close_player(); proj.reset(); screen = SC_HOME; write_session(); }
+        if (ui::menu_item(ui::IC_FOLDER, "Abrir pasta do projeto", "Ctrl+Shift+E", false, proj != nullptr)) plat::open_in_explorer(proj->dir);
+        if (ui::menu_item(ui::IC_LIBRARY, "Abrir pasta Meus Jogos")) { plat::make_dirs(games_root()); plat::open_in_explorer(games_root()); }
+        if (ui::menu_item(ui::IC_CLOSE, "Fechar projeto", "Ctrl+W", false, proj && !busy)) { close_player(); proj.reset(); screen = SC_HOME; write_session(); }
         ImGui::Separator();
-        if (ImGui::MenuItem("Sair", "Ctrl+Q")) quit = true;
+        if (ui::menu_item(ui::IC_POWER, "Sair", "Ctrl+Q")) quit = true;
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Jogo")) {
-        if (ImGui::MenuItem("Jogar ROM (emulação)", "F5", screen == SC_PLAY, !busy)) go(ACT_PLAY);
-        if (ImGui::MenuItem("Descompilar", "F6", screen == SC_DECOMP, !busy)) { close_player(); go(ACT_DECOMP); }
-        if (ImGui::MenuItem("Converter para PC nativo", "F7", screen == SC_CONVERT, !busy)) { close_player(); go(ACT_CONVERT); }
-        if (ImGui::MenuItem("Modificar", "F8", screen == SC_MODIFY, !busy)) { close_player(); go(ACT_MODIFY); }
+        if (ui::menu_item(ui::IC_PLAY, "Jogar ROM (emulação)", "F5", screen == SC_PLAY, !busy)) go(ACT_PLAY);
+        if (ui::menu_item(ui::IC_DECOMP, "Descompilar", "F6", screen == SC_DECOMP, !busy)) { close_player(); go(ACT_DECOMP); }
+        if (ui::menu_item(ui::IC_CONVERT, "Converter para PC nativo", "F7", screen == SC_CONVERT, !busy)) { close_player(); go(ACT_CONVERT); }
+        if (ui::menu_item(ui::IC_MODIFY, "Modificar", "F8", screen == SC_MODIFY, !busy)) { close_player(); go(ACT_MODIFY); }
         ImGui::Separator();
         const bool exe = proj && plat::file_exists(proj->exe_path());
-        if (ImGui::MenuItem("Rodar o executável nativo", nullptr, false, exe)) plat::launch(proj->exe_path(), "", plat::parent(proj->exe_path()));
-        if (ImGui::MenuItem("Biblioteca de jogos", "Ctrl+L", screen == SC_LIBRARY)) { close_player(); screen = SC_LIBRARY; }
+        if (ui::menu_item(ui::IC_EXPORT, "Rodar o executável nativo", nullptr, false, exe)) plat::launch(proj->exe_path(), "", plat::parent(proj->exe_path()));
+        if (ui::menu_item(ui::IC_LIBRARY, "Biblioteca de jogos", "Ctrl+L", screen == SC_LIBRARY)) { close_player(); screen = SC_LIBRARY; }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Exibir")) {
         ImGui::MenuItem("Painel do projeto", nullptr, &show_proj_panel);
         ImGui::MenuItem("Registro de atividades", nullptr, &show_log_panel);
         ImGui::MenuItem("Barra de status", nullptr, &show_status);
-        if (ImGui::MenuItem("Restaurar a disposição dos painéis")) want_default_layout = true;
+        if (ui::menu_item(ui::IC_RESET, "Restaurar a disposição dos painéis")) want_default_layout = true;
         ImGui::Separator();
         if (ImGui::BeginMenu("Tema")) {
             const std::string cur = prefs.get("tema", "gbc"), shell = prefs.get("cor_carcaca", "uva");
@@ -670,19 +677,19 @@ void App::draw_menubar() {
         }
         ImGui::Separator();
         bool fs = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-        if (ImGui::MenuItem("Tela cheia", "F11", fs)) SDL_SetWindowFullscreen(win, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+        if (ui::menu_item(ui::IC_MONITOR, "Tela cheia", "F11", fs)) SDL_SetWindowFullscreen(win, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Ferramentas")) {
-        if (ImGui::MenuItem("Preferências e ferramentas", "Ctrl+,", screen == SC_SETTINGS)) { close_player(); screen = SC_SETTINGS; }
-        if (ImGui::MenuItem("Pasta de dados do Studio")) plat::open_in_explorer(user_dir);
+        if (ui::menu_item(ui::IC_GEAR, "Preferências e ferramentas", "Ctrl+,", screen == SC_SETTINGS)) { close_player(); screen = SC_SETTINGS; }
+        if (ui::menu_item(ui::IC_FOLDER, "Pasta de dados do Studio")) plat::open_in_explorer(user_dir);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Ajuda")) {
-        if (ImGui::MenuItem("Atalhos de teclado", "F1")) want_shortcuts = true;
-        if (ImGui::MenuItem("Página do projeto no GitHub")) plat::open_url("https://github.com/" NB_UPDATE_REPO);
+        if (ui::menu_item(ui::IC_KEY, "Atalhos de teclado", "F1")) want_shortcuts = true;
+        if (ui::menu_item(ui::IC_INFO, "Página do projeto no GitHub")) plat::open_url("https://github.com/" NB_UPDATE_REPO);
         ImGui::Separator();
-        if (ImGui::MenuItem("Sobre o NativeBoy Studio")) want_about = true;
+        if (ui::menu_item(ui::IC_STAR, "Sobre o NativeBoy Studio")) want_about = true;
         ImGui::EndMenu();
     }
     // the work in progress, at the right of the menus (like the progress of a native program)
@@ -712,7 +719,7 @@ void App::draw_brandbar(float y, float h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float x = vp->Pos.x;
     // power light + name in pixel letters
-    ui::led(dl, ImVec2(x + 22, y + h / 2), 5.f, true);
+    ui::led(dl, ImVec2(x + 22, y + h / 2), 5.f, !job.running || std::fmod(ui::now(), 0.6) < 0.3);   // (blinks while working)
     ImGui::SetCursorScreenPos(ImVec2(x + 40, y + h / 2 - ui::base_size * 0.62f));
     ui::push_pixel(1.15f);
     const ImU32 name_col = ui::theme_gb ? P.print : IM_COL32(255, 255, 255, 255);
@@ -729,11 +736,19 @@ void App::draw_brandbar(float y, float h) {
     ImGui::SameLine(0, 30);
     const bool busy = job.running;
     ImGui::BeginDisabled(busy);
-    auto mode = [&](const char* label, Screen sc, std::function<void()> on, int k) {
+    // labels only when they fit (narrow window: just the icons, with a tooltip)
+    static const char* labels[] = {"INÍCIO", "BIBLIOTECA", "JOGAR", "DESCOMPILAR", "CONVERTER", "MODIFICAR", "FERRAMENTAS"};
+    float need = 0;
+    ui::push_head(0.95f);
+    for (auto* l : labels) need += ImGui::CalcTextSize(l).x + 26 + 22 + 6;
+    ui::pop_font();
+    const float room = vp->Pos.x + vp->Size.x - ImGui::GetCursorScreenPos().x - (proj ? 200 : 20);
+    const bool icons_only = need > room;
+    auto mode = [&](const char* label, Screen sc, std::function<void()> on, int k, ui::Icon ic) {
         const bool active = screen == sc;
         ui::push_head(0.95f);
-        ImVec2 ts = ImGui::CalcTextSize(label);
-        ImVec2 sz(ts.x + 26, h - 18);
+        ImVec2 ts = icons_only ? ImVec2(-22, ImGui::GetTextLineHeight()) : ImGui::CalcTextSize(label);
+        ImVec2 sz(ts.x + 26 + 22, h - 18);
         ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, y + 9));
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::PushID(label);
@@ -751,17 +766,19 @@ void App::draw_brandbar(float y, float h) {
             if (!active) dl->AddRectFilled(ImVec2(p.x + 10, p.y + sz.y - 4), ImVec2(p.x + sz.x - 10, p.y + sz.y - 2), (ui::accent(k) & 0x00FFFFFF) | 0x90000000, 1);
             fg = IM_COL32(255, 255, 255, active ? 255 : 220);
         }
-        dl->AddText(ImVec2(p.x + 13, p.y + (sz.y - ts.y) / 2), fg, label);
+        ui::draw_icon(dl, ImVec2(p.x + 11, p.y + (sz.y - 16) / 2), ic, 16, active && ui::theme_gb ? P.lcd[3] : 0, ui::theme_gb ? 0 : ui::accent(k));
+        if (!icons_only) dl->AddText(ImVec2(p.x + 13 + 22, p.y + (sz.y - ts.y) / 2), fg, label);
+        else if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label);
         ui::pop_font();
         ImGui::SameLine(0, 6);
     };
-    mode("INÍCIO", SC_HOME, [&] { close_player(); screen = SC_HOME; }, 4);
-    mode("BIBLIOTECA", SC_LIBRARY, [&] { close_player(); screen = SC_LIBRARY; }, 3);
-    mode("JOGAR", SC_PLAY, [&] { go(ACT_PLAY); }, 0);
-    mode("DESCOMPILAR", SC_DECOMP, [&] { close_player(); go(ACT_DECOMP); }, 4);
-    mode("CONVERTER", SC_CONVERT, [&] { close_player(); go(ACT_CONVERT); }, 2);
-    mode("MODIFICAR", SC_MODIFY, [&] { close_player(); go(ACT_MODIFY); }, 1);
-    mode("FERRAMENTAS", SC_SETTINGS, [&] { close_player(); screen = SC_SETTINGS; }, 3);
+    mode("INÍCIO", SC_HOME, [&] { close_player(); screen = SC_HOME; }, 4, ui::IC_HOME);
+    mode("BIBLIOTECA", SC_LIBRARY, [&] { close_player(); screen = SC_LIBRARY; }, 3, ui::IC_LIBRARY);
+    mode("JOGAR", SC_PLAY, [&] { go(ACT_PLAY); }, 0, ui::IC_PLAY);
+    mode("DESCOMPILAR", SC_DECOMP, [&] { close_player(); go(ACT_DECOMP); }, 4, ui::IC_DECOMP);
+    mode("CONVERTER", SC_CONVERT, [&] { close_player(); go(ACT_CONVERT); }, 2, ui::IC_CONVERT);
+    mode("MODIFICAR", SC_MODIFY, [&] { close_player(); go(ACT_MODIFY); }, 1, ui::IC_MODIFY);
+    mode("FERRAMENTAS", SC_SETTINGS, [&] { close_player(); screen = SC_SETTINGS; }, 3, ui::IC_TOOLS);
     ImGui::EndDisabled();
     // the cartridge of the open project, at the right
     if (proj) {
@@ -841,10 +858,10 @@ void App::draw_statusbar(float y, float h) {
 void App::draw_project_panel() {
     const ui::Pal& P = ui::pal();
     if (!proj) {
-        ui::section("SEM PROJETO");
+        ui::section(ui::IC_CART, "SEM PROJETO");
         ImGui::TextWrapped("Abra uma ROM .gb / .gbc (Ctrl+O) ou arraste uma para a janela.");
-        if (ImGui::Button("Abrir ROM...", ImVec2(-1, 0)) && choose_rom()) ask_action = true;
-        ui::section("RECENTES");
+        if (ui::icon_button(ui::IC_CART, "Abrir ROM...", ImVec2(-1, 0), true) && choose_rom()) ask_action = true;
+        ui::section(ui::IC_FOLDER, "RECENTES");
         int n = 0;
         for (auto& r : recent()) {
             if (!plat::dir_exists(r)) continue;
@@ -878,7 +895,7 @@ void App::draw_project_panel() {
     ImGui::Dummy(ImVec2(W, ch + 8));
     ImGui::TextColored(COL_DIM, "%s | %d KB | %s", proj->info.mbc_name.c_str(), (int)(proj->rom.size() / 1024), proj->info.has_battery ? "com save" : "sem save");
     // steps of the conversion
-    ui::section("ETAPAS");
+    ui::section(ui::IC_CHECK, "ETAPAS");
     const int st = proj->step();
     for (int i = 0; i < 7; i++) {
         const bool done = st >= i;
@@ -891,7 +908,7 @@ void App::draw_project_panel() {
         if (done) ImGui::TextUnformatted(step_names[i]); else ImGui::TextColored(COL_DIM, "%s", step_names[i]);
     }
     // how much runs natively (verification)
-    ui::section("NATIVIDADE");
+    ui::section(ui::IC_CONVERT, "NATIVIDADE");
     if (proj->verify.ran) {
         const double tot = (double)proj->verify.native_entries + proj->verify.fb_rom + proj->verify.fb_ram;
         const float f = tot > 0 ? (float)(proj->verify.native_entries / tot) : 0.f;
@@ -910,23 +927,23 @@ void App::draw_project_panel() {
         else ImGui::TextColored(COL_OK, "Tudo roda em código nativo");
         ImGui::TextColored(proj->verify.identical ? COL_OK : COL_WARN, proj->verify.identical ? "Idêntico ao original" : "Diferente do original");
     } else ImGui::TextColored(COL_DIM, "Converta (F7) para medir.");
-    ui::section("AÇÕES");
+    ui::section(ui::IC_PLAY, "AÇÕES");
     const bool busy = job.running;
     ImGui::BeginDisabled(busy);
     const float bw2 = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
-    if (ImGui::Button("Jogar", ImVec2(bw2, 0))) go(ACT_PLAY);
+    if (ui::icon_button(ui::IC_PLAY, "Jogar", ImVec2(bw2, 0))) go(ACT_PLAY);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("F5");
     ImGui::SameLine();
-    if (ImGui::Button("Converter", ImVec2(bw2, 0))) { close_player(); go(ACT_CONVERT); }
+    if (ui::icon_button(ui::IC_CONVERT, "Converter", ImVec2(bw2, 0), true)) { close_player(); go(ACT_CONVERT); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("F7");
-    if (ImGui::Button("Descompilar", ImVec2(bw2, 0))) { close_player(); go(ACT_DECOMP); }
+    if (ui::icon_button(ui::IC_DECOMP, "Descompilar", ImVec2(bw2, 0))) { close_player(); go(ACT_DECOMP); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("F6");
     ImGui::SameLine();
-    if (ImGui::Button("Modificar", ImVec2(bw2, 0))) { close_player(); go(ACT_MODIFY); }
+    if (ui::icon_button(ui::IC_MODIFY, "Modificar", ImVec2(bw2, 0))) { close_player(); go(ACT_MODIFY); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("F8");
     ImGui::EndDisabled();
-    if (ImGui::Button("Abrir pasta do projeto", ImVec2(-1, 0))) plat::open_in_explorer(proj->dir);
-    if (plat::file_exists(proj->exe_path()) && ImGui::Button("Rodar o executável nativo", ImVec2(-1, 0))) plat::launch(proj->exe_path(), "", plat::parent(proj->exe_path()));
+    if (ui::icon_button(ui::IC_FOLDER, "Abrir pasta do projeto", ImVec2(-1, 0))) plat::open_in_explorer(proj->dir);
+    if (plat::file_exists(proj->exe_path()) && ui::icon_button(ui::IC_EXPORT, "Rodar o executável nativo", ImVec2(-1, 0))) plat::launch(proj->exe_path(), "", plat::parent(proj->exe_path()));
 }
 
 void App::draw_log_window() {
@@ -973,19 +990,19 @@ void App::draw_home() {
     ImGui::Spacing();
     const float gap = 18;
     const bool two = W > 760;
-    const float cw = two ? (W - gap) / 2 : W, ch = 150;
+    const float cw = two ? (W - gap) / 2 : W, ch = 160;
     auto next = [&](bool right) { if (two && right) ImGui::SameLine(0, gap); };
-    if (big_card("play", "JOGAR ROM", "Roda o jogo original no ambiente de compatibilidade integrado. Isto é EMULAÇÃO: cada instrução é interpretada em tempo real. Jogar também ajuda a descobrir código para a conversão.", "EMULAÇÃO", ImGui::ColorConvertU32ToFloat4(ui::accent(3)), ImVec2(cw, ch))) go(ACT_PLAY);
+    if (big_card("play", "JOGAR ROM", "Roda o jogo original no ambiente de compatibilidade integrado. Isto é EMULAÇÃO: cada instrução é interpretada em tempo real. Jogar também ajuda a descobrir código para a conversão.", "EMULAÇÃO", ImGui::ColorConvertU32ToFloat4(ui::accent(3)), ImVec2(cw, ch), ui::IC_PLAY)) go(ACT_PLAY);
     next(true);
-    if (big_card("dec", "DESCOMPILAR", "Analisa o jogo: identifica código, funções, gráficos e músicas e gera um projeto editável (assembly RGBDS que remonta a ROM idêntica, folhas de tiles, capturas VGM).", "ANÁLISE", ImGui::ColorConvertU32ToFloat4(ui::accent(4)), ImVec2(cw, ch))) { close_player(); go(ACT_DECOMP); }
-    if (big_card("conv", "CONVERTER", "Tradução estática SM83 -> C++ e compilação de um executável " NB_PLAT " nativo. Sem interpretar instruções quando a tradução está completa; a verificação compara tudo com o original.", "NATIVO", ImGui::ColorConvertU32ToFloat4(ui::accent(2)), ImVec2(cw, ch))) { close_player(); go(ACT_CONVERT); }
+    if (big_card("dec", "DESCOMPILAR", "Analisa o jogo: identifica código, funções, gráficos e músicas e gera um projeto editável (assembly RGBDS que remonta a ROM idêntica, folhas de tiles, capturas VGM).", "ANÁLISE", ImGui::ColorConvertU32ToFloat4(ui::accent(4)), ImVec2(cw, ch), ui::IC_DECOMP)) { close_player(); go(ACT_DECOMP); }
+    if (big_card("conv", "CONVERTER", "Tradução estática SM83 -> C++ e compilação de um executável " NB_PLAT " nativo. Sem interpretar instruções quando a tradução está completa; a verificação compara tudo com o original.", "NATIVO", ImGui::ColorConvertU32ToFloat4(ui::accent(2)), ImVec2(cw, ch), ui::IC_CONVERT)) { close_player(); go(ACT_CONVERT); }
     next(true);
-    if (big_card("mod", "MODIFICAR", "Editor visual: redesenhe gráficos, troque paletas, crie pacotes HD, cheats, mods e ganchos C++ para novas funções. Depois gere uma versão modernizada.", "EDITOR", ImGui::ColorConvertU32ToFloat4(ui::accent(1)), ImVec2(cw, ch))) { close_player(); go(ACT_MODIFY); }
+    if (big_card("mod", "MODIFICAR", "Editor visual: redesenhe gráficos, troque paletas, crie pacotes HD, cheats, mods e ganchos C++ para novas funções. Depois gere uma versão modernizada.", "EDITOR", ImGui::ColorConvertU32ToFloat4(ui::accent(1)), ImVec2(cw, ch), ui::IC_MODIFY)) { close_player(); go(ACT_MODIFY); }
     ImGui::Spacing();
     // below: shortcuts and the environment, side by side
     if (ImGui::BeginTable("##inicio_info", two ? 2 : 1, ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableNextColumn();
-        ui::section("ATALHOS");
+        ui::section(ui::IC_KEY, "ATALHOS");
         static const char* sc[][2] = {{"Ctrl+O", "Abrir ROM"}, {"F5", "Jogar (emulação)"}, {"F6", "Descompilar"}, {"F7", "Converter para PC nativo"},
                                       {"F8", "Modificar"}, {"Ctrl+L", "Biblioteca"}, {"F11", "Tela cheia"}, {"F1", "Todos os atalhos"}};
         for (auto& k : sc) {
@@ -1004,7 +1021,7 @@ void App::draw_home() {
             }
         }
         ImGui::TableNextColumn();
-        ui::section("AMBIENTE");
+        ui::section(ui::IC_GEAR, "AMBIENTE");
         if (tc.ok) { ImGui::TextColored(COL_OK, "Compilador integrado pronto"); ImGui::TextColored(COL_DIM, "%s", tc.version.c_str()); }
         else { ImGui::TextColored(COL_ERR, "Compilador indisponível"); ImGui::TextWrapped("%s", tc.problem.c_str()); }
         ImGui::TextColored(COL_DIM, "Projetos: %s", projects_root().c_str());
@@ -1020,16 +1037,16 @@ void App::draw_play(const SDL_Rect&) {
     ui::badge("EMULAÇÃO", IM_COL32(170, 110, 20, 255));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Interpretador SM83: aqui o jogo original é emulado.\nO executável convertido (F7) roda em código nativo.");
     ImGui::SameLine();
-    if (ImGui::Button(player->paused ? "Continuar" : "Pausar")) player->paused = !player->paused;
+    if (ui::icon_button(player->paused ? ui::IC_PLAY : ui::IC_PAUSE, player->paused ? "Continuar" : "Pausar")) player->paused = !player->paused;
     ImGui::SameLine();
-    if (ImGui::Button("Menu do jogo (Esc)")) player->menu_open = !player->menu_open;
+    if (ui::icon_button(ui::IC_GEAR, "Menu (Esc)")) player->menu_open = !player->menu_open;
     ImGui::SameLine();
-    if (ImGui::Button("Reiniciar")) player->reset();
+    if (ui::icon_button(ui::IC_RESET, "Reiniciar")) player->reset();
     ImGui::SameLine();
-    if (!vgm_recording) { if (ImGui::Button("Gravar música")) { player->m.apu->start_vgm(); vgm_recording = true; notify("Gravando a música... clique em Parar para salvar."); } }
+    if (!vgm_recording) { if (ui::icon_button(ui::IC_MUSIC, "Gravar música")) { player->m.apu->start_vgm(); vgm_recording = true; notify("Gravando a música... clique em Parar para salvar."); } }
     else { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.15f, 0.15f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1)); if (ImGui::Button("Parar gravação")) stop_vgm(); ImGui::PopStyleColor(2); }
     ImGui::SameLine();
-    if (ImGui::Button(show_dbg ? "Fechar depurador" : "Depurador")) show_dbg = !show_dbg;
+    if (ui::icon_button(ui::IC_BUG, show_dbg ? "Fechar depurador" : "Depurador")) show_dbg = !show_dbg;
     ImGui::SameLine();
     if (dumping) ImGui::TextColored(COL_INFO, "Tiles para HD: %zu", dumper.tiles.size());
     else {
@@ -1037,9 +1054,9 @@ void App::draw_play(const SDL_Rect&) {
         ImGui::TextColored(COL_DIM, "Código descoberto: %s instr.", fmt_num(n).c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cada trecho do jogo que você alcança jogando é registrado\npara o conversor traduzir em código nativo.");
     }
-    const float cw = ImGui::CalcTextSize("Fechar").x + ImGui::GetStyle().FramePadding.x * 2;
+    const float cw = ImGui::CalcTextSize("Fechar").x + ImGui::GetStyle().FramePadding.x * 2 + 23;
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - cw));
-    if (ImGui::Button("Fechar")) { close_player(); screen = SC_HOME; return; }
+    if (ui::icon_button(ui::IC_CLOSE, "Fechar")) { close_player(); screen = SC_HOME; return; }
     // the game: the rest of the panel (in window pixels, for the SDL renderer)
     ImVec2 p = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -1071,6 +1088,43 @@ void App::draw_job_panel(float height) {
     ImGui::EndChild();
 }
 
+// the work in progress as a small screen: title, stage, a progress bar in blocks, Cancel
+void App::draw_job_area(float height) {
+    if (!show_log_panel) { draw_job_panel(height); return; }
+    float prog; std::string stage, last;
+    { std::lock_guard<std::mutex> lk(job.mu); prog = job.progress; stage = job.stage; if (!job.lines.empty()) last = job.lines.back(); }
+    const ui::Pal& P = ui::pal();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float w = std::min(ImGui::GetContentRegionAvail().x, 720.f), h = 170;
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
+    ui::lcd_frame(dl, a, b, 12);
+    const ImVec2 ia(a.x + 6, a.y + 6), ib(b.x - 6, b.y - 6);
+    ui::led(dl, ImVec2(ia.x + 16, ia.y + 18), 4.f, std::fmod(ui::now(), 0.6) < 0.3);
+    dl->AddText(ui::font_pixel, 16, ImVec2(ia.x + 32, ia.y + 10), P.lcd[0], job.running ? "TRABALHANDO..." : "PRONTO");
+    dl->PushClipRect(ia, ib, true);
+    dl->AddText(ui::font_text, ui::base_size, ImVec2(ia.x + 16, ia.y + 38), P.lcd[0], job.title.c_str());
+    dl->AddText(ui::font_text, ui::base_size * 0.9f, ImVec2(ia.x + 16, ia.y + 62), P.lcd[1], (stage.empty() ? last : stage).c_str());
+    // the bar: 24 blocks, the last lit one blinking
+    const int nb = 24;
+    const float bx = ia.x + 16, bw = (ib.x - ia.x - 32 - 60) / nb, by = ia.y + 94;
+    const int lit = (int)(std::max(0.f, std::min(1.f, prog)) * nb + 0.5f);
+    for (int i = 0; i < nb; i++) {
+        ImU32 c = i < lit ? P.lcd[0] : P.lcd[2];
+        if (i == lit && job.running && std::fmod(ui::now(), 0.5) < 0.25) c = P.lcd[1];
+        dl->AddRectFilled(ImVec2(bx + i * bw, by), ImVec2(bx + (i + 1) * bw - 3, by + 18), c, 1);
+    }
+    char pc[8]; snprintf(pc, sizeof pc, "%d%%", (int)(prog * 100));
+    dl->AddText(ui::font_pixel, 16, ImVec2(ib.x - 64, by + 1), P.lcd[0], pc);
+    dl->PopClipRect();
+    ImGui::SetCursorScreenPos(ImVec2(ia.x + 16, by + 30));
+    if (job.running && ui::icon_button(ui::IC_CLOSE, "Cancelar")) job.cancel = true;
+    ImGui::SameLine();
+    ImGui::TextColored(COL_DIM, " Detalhes no painel \"Registro de atividades\".");
+    ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + 8));
+    ImGui::Dummy(ImVec2(w, 1));
+    (void)height;
+}
+
 void App::draw_report(const Report& r) {
     ImVec4 c = r.status == 0 ? COL_OK : r.status == 1 ? COL_WARN : r.status == 2 ? COL_ERR : COL_DIM;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1095,20 +1149,14 @@ void App::draw_report(const Report& r) {
     dl->AddRectFilled(p, ImVec2(p.x + 6, y1), ImGui::ColorConvertFloat4ToU32(c), 10, ImDrawFlags_RoundCornersLeft);
     dl->ChannelsMerge();
     ImGui::Spacing();
-    for (auto& it : r.items) {
-        const char* icon = it.level == 0 ? "[OK]" : it.level == 1 ? "[!]" : it.level == 2 ? "[X]" : "[i]";
-        ImVec4 ic = it.level == 0 ? COL_OK : it.level == 1 ? COL_WARN : it.level == 2 ? COL_ERR : COL_INFO;
-        ImGui::TextColored(ic, "%s", icon);
-        ImGui::SameLine(ui::base_size * 3.4f);
-        ImGui::TextWrapped("%s", it.text.c_str());
-    }
+    for (auto& it : r.items) ui::status_line(it.level, it.text.c_str());
 }
 
 void App::draw_decomp() {
     if (!proj) { screen = SC_HOME; return; }
     ui::title("DESCOMPILAR", 1.4f);
     ImGui::SameLine(); ImGui::TextColored(COL_DIM, "  %s - %s", proj->name.c_str(), proj->info.mbc_name.c_str());
-    if (job.running) { draw_job_panel(0); return; }
+    if (job.running) { draw_job_area(0); return; }
     if (!proj->an_valid) {
         if (proj->step() >= ST_ANALYZED && !job.running) {
             ImGui::Text("Carregando a análise do projeto...");
@@ -1117,14 +1165,14 @@ void App::draw_decomp() {
         }
         ImGui::TextWrapped("A ROM ainda não foi analisada. A análise executa o jogo por alguns minutos de tempo de jogo com entrada automática para encontrar o código, depois identifica funções, gráficos e músicas.");
         if (ImGui::Button("Analisar agora", ImVec2(220, 40))) run_decompile();
-        draw_job_panel(0);
+        draw_job_area(0);
         return;
     }
     if (ImGui::BeginTabBar("dec", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
         if (tab_item("Resumo")) {
             const RomInfo& ri = proj->info;
             ImGui::Columns(2, nullptr, false);
-            ImGui::SeparatorText("Cabeçalho do cartucho");
+            ui::subsection(ui::IC_CART, "Cabeçalho do cartucho");
             ImGui::Text("Título: %s", ri.title.c_str());
             ImGui::Text("Tipo: %s", ri.mbc_name.c_str());
             ImGui::Text("Sistema: %s", ri.cgb_only ? "somente GBC" : ri.cgb_supported ? "GBC + GB" : "GB");
@@ -1132,7 +1180,7 @@ void App::draw_decomp() {
             ImGui::Text("Checksum do cabeçalho: %02X (%s)", ri.header_checksum, ri.header_checksum == ri.header_checksum_calc ? "correto" : "incorreto");
             ImGui::Text("Checksum global: %04X (%s)", ri.global_checksum, ri.global_checksum == ri.global_checksum_calc ? "correto" : "difere");
             ImGui::NextColumn();
-            ImGui::SeparatorText("Resultados recuperados");
+            ui::subsection(ui::IC_CHECK, "Resultados recuperados");
             int sound = 0, traced = 0;
             for (auto& f : proj->an.funcs) { sound += f.sound; traced += f.traced; }
             ImGui::Text("Instruções identificadas: %s", fmt_num(proj->an.n_instr).c_str());
@@ -1143,7 +1191,7 @@ void App::draw_decomp() {
             ImGui::Text("Tabelas de saltos reconhecidas: %d", (int)proj->an.jump_tables.size());
             ImGui::Text("Nomes do arquivo de símbolos: %d", (int)(proj->an.sym.rom.size() + proj->an.sym.ram.size()));
             ImGui::Columns(1);
-            ImGui::SeparatorText("Arquivos do projeto editável");
+            ui::subsection(ui::IC_FOLDER, "Arquivos do projeto editável");
             if (ImGui::Button("Abrir desmontagem (RGBDS)")) plat::open_in_explorer(proj->path("desmontagem"));
             ImGui::SameLine(); if (ImGui::Button("Abrir gráficos")) plat::open_in_explorer(proj->path("graficos"));
             ImGui::SameLine(); if (ImGui::Button("Abrir músicas")) plat::open_in_explorer(proj->path("musica"));
@@ -1161,7 +1209,7 @@ void App::draw_decomp() {
             }
             ImGui::SameLine();
             if (ImGui::Button("Jogar para descobrir mais código")) start_player(false);
-            ImGui::SeparatorText("Nomes de funções e variáveis");
+            ui::subsection(ui::IC_TEXT, "Nomes de funções e variáveis");
             ImGui::TextWrapped("Se você tem um arquivo de símbolos (.sym) do jogo (por exemplo, de um projeto de desmontagem da comunidade, do RGBDS, BGB ou no$gmb), "
                                "importe-o: as funções, rótulos e variáveis passam a aparecer com nomes legíveis na desmontagem, no pseudocódigo C e no código C++ gerado. "
                                "Um arquivo .sym com o mesmo nome da ROM, na mesma pasta, é importado automaticamente.");
@@ -1264,7 +1312,7 @@ void App::draw_decomp() {
             if (ImGui::Button("Gravar uma música jogando")) { start_player(false); notify("Use \"Gravar música (VGM)\" na barra superior."); }
             ImGui::SameLine();
             if (ImGui::Button("Abrir pasta de músicas")) plat::open_in_explorer(proj->path("musica"));
-            ImGui::SeparatorText("Rotinas de som identificadas no código");
+            ui::subsection(ui::IC_MUSIC, "Rotinas de som identificadas no código");
             int n = 0;
             for (auto& f : proj->an.funcs) if (f.sound) { ImGui::BulletText("%s (%d instruções)", f.name.c_str(), f.n_instr); if (++n > 200) break; }
             if (!n) ImGui::TextColored(COL_DIM, "Nenhuma rotina com escrita direta nos registradores de som foi identificada.");
@@ -1285,36 +1333,29 @@ void App::draw_convert() {
     Report rep = busy ? Report() : proj->make_report();
 
     ImGui::BeginChild("steps", ImVec2(420, 0), ImGuiChildFlags_Borders);
-    struct S { const char* t; bool done; };
-    S steps[7] = {{"1. ROM selecionada", true},
-                  {"2. Converter para PC", st >= ST_GENERATED},
-                  {"3. Análise e tradução", st >= ST_GENERATED},
-                  {"4. Relatório de compatibilidade", proj->verify.ran},
-                  {"5. Corrigir problemas", proj->verify.ran && proj->verify.missing.empty() && proj->verify.identical},
-                  {"6. Compilar", has_exe},
-                  {"7. Jogar no PC", has_exe}};
-    for (auto& s : steps) { ImGui::TextColored(s.done ? COL_OK : COL_DIM, "%s", s.done ? "[OK]" : "[  ]"); ImGui::SameLine(60); ImGui::Text("%s", s.t); }
-    ImGui::Separator();
+    {
+        static const char* names[7] = {"ROM selecionada", "Converter para PC", "Análise e tradução", "Relatório de compatibilidade", "Corrigir problemas", "Compilar", "Jogar no PC"};
+        const bool done[7] = {true, st >= ST_GENERATED, st >= ST_GENERATED, proj->verify.ran, proj->verify.ran && proj->verify.missing.empty() && proj->verify.identical, has_exe, has_exe};
+        ui::stepper(names, done, 7);
+    }
     ImGui::BeginDisabled(busy);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.38f, 1));
-    if (ImGui::Button("CONVERTER PARA PC", ImVec2(-1, 48))) run_convert(false, 0);
-    ImGui::PopStyleColor();
+    if (ui::icon_button(ui::IC_CONVERT, "CONVERTER PARA PC", ImVec2(-1, 48), true)) run_convert(false, 0);
     ImGui::TextColored(COL_DIM, "Faz tudo automaticamente: descoberta, tradução,\ncompilação, verificação e correção.");
     ImGui::SetNextItemWidth(120);
     ImGui::SliderInt("rodadas de correção automática", &fix_iters, 0, 5);
-    ImGui::SeparatorText("Corrigir problemas");
-    if (ImGui::Button("Corrigir automaticamente", ImVec2(-1, 0))) {
+    ui::subsection(ui::IC_TOOLS, "Corrigir problemas");
+    if (ui::icon_button(ui::IC_TOOLS, "Corrigir automaticamente", ImVec2(-1, 0))) {
         if (!proj->verify.missing.empty()) proj->add_entries(proj->verify.missing);
         run_convert(false, 0);
     }
-    if (ImGui::Button("Descoberta mais longa (5 min de jogo)", ImVec2(-1, 0))) run_convert(true, 18000);
+    if (ui::icon_button(ui::IC_DECOMP, "Descoberta mais longa (5 min de jogo)", ImVec2(-1, 0))) run_convert(true, 18000);
     {
         bool ex = proj->ini.getb("explorar", true);
         if (ImGui::Checkbox("Exploração automática (acha mais código)", &ex)) { proj->ini.set("explorar", ex ? "1" : "0"); proj->save(); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Depois de jogar sozinho, o Studio volta a momentos salvos e tenta outros jeitos de jogar\n(andar, apertar botões, abrir menus), guardando os momentos que revelam código novo.\nMais código descoberto = menos partes emuladas no executável.");
     }
-    if (ImGui::Button("Jogar para descobrir código (emulação)", ImVec2(-1, 0))) start_player(false);
-    if (ImGui::Button("Importar log do jogo (missing_code.txt)", ImVec2(-1, 0))) {
+    if (ui::icon_button(ui::IC_PAD, "Jogar para descobrir código (emulação)", ImVec2(-1, 0))) start_player(false);
+    if (ui::icon_button(ui::IC_FOLDER, "Importar log do jogo (missing_code.txt)", ImVec2(-1, 0))) {
         std::string f = plat::open_file_dialog("Selecione config/missing_code.txt do jogo exportado", "Registro de código", "*.txt");
         if (!f.empty()) { std::string err; int n = proj->import_missing(f, err); if (n < 0) error("Falha ao importar", err); else notify(std::to_string(n) + " novos pontos de entrada importados. Clique em CONVERTER."); }
     }
@@ -1325,14 +1366,12 @@ void App::draw_convert() {
         int n = proj->add_entries({manual_entry});
         notify(n ? "Ponto de entrada adicionado." : "Formato inválido ou já existente (use banco:endereço, ex.: 01:4A3C).");
     }
-    ImGui::SeparatorText("Compilar e jogar");
-    if (ImGui::Button("Compilar novamente", ImVec2(-1, 0))) run_build_only();
+    ui::subsection(ui::IC_PLAY, "Compilar e jogar");
+    if (ui::icon_button(ui::IC_GEAR, "Compilar novamente", ImVec2(-1, 0))) run_build_only();
     ImGui::BeginDisabled(!has_exe);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.45f, 0.75f, 1));
-    if (ImGui::Button("JOGAR NO PC (executável nativo)", ImVec2(-1, 44))) {
+    if (ui::icon_button(ui::IC_PLAY, "JOGAR NO PC (executável nativo)", ImVec2(-1, 44), true)) {
         if (!plat::launch(proj->exe_path(), "", proj->path("build"))) error("Não foi possível iniciar o jogo", "Execute manualmente: " + proj->exe_path());
     }
-    ImGui::PopStyleColor();
     {
         bool one = proj->ini.getb("exe_unico", true);
         if (ImGui::Checkbox("Gerar também um executável único (um arquivo só, fácil de compartilhar)", &one)) { proj->ini.set("exe_unico", one ? "1" : "0"); proj->save(); }
@@ -1391,7 +1430,7 @@ void App::draw_convert() {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("right", ImVec2(0, 0));
-    if (busy) draw_job_panel(0);
+    if (busy) draw_job_area(0);
     else {
         ImGui::BeginChild("rep", ImVec2(0, ImGui::GetContentRegionAvail().y * 0.6f), ImGuiChildFlags_Borders);
         if (!proj->an_valid && proj->step() >= ST_ANALYZED) {
@@ -1399,10 +1438,10 @@ void App::draw_convert() {
             job.start("Carregando a análise do projeto", [p](BuildLog& log, std::string& err) { return p->step_analyze(log, err); }, nullptr);
         }
         draw_report(rep);
-        if (proj->verify.ran && !proj->verify.serial.empty()) { ImGui::SeparatorText("Saída serial do jogo"); ImGui::TextWrapped("%s", proj->verify.serial.c_str()); }
+        if (proj->verify.ran && !proj->verify.serial.empty()) { ui::subsection(ui::IC_TEXT, "Saída serial do jogo"); ImGui::TextWrapped("%s", proj->verify.serial.c_str()); }
         if (!proj->ini.get("pasta_exportada", "").empty()) { ImGui::Spacing(); ImGui::TextColored(COL_OK, "Exportado em: %s", proj->ini.get("pasta_exportada", "").c_str()); }
         ImGui::EndChild();
-        draw_job_panel(0);
+        draw_job_area(0);
     }
     ImGui::EndChild();
 }
@@ -1430,7 +1469,7 @@ void App::draw_modify() {
     }
     ui::title("MODIFICAR JOGO", 1.4f);
     ImGui::SameLine(); ImGui::TextColored(COL_DIM, "  %s%s", proj->name.c_str(), proj->rom_modified() ? "  (ROM de trabalho modificada)" : "");
-    if (job.running) { draw_job_panel(0); return; }
+    if (job.running) { draw_job_area(0); return; }
     int nb = (int)(ed_rom.size() / 0x4000);
     if (ImGui::BeginTabBar("mod", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
         if (tab_item("Assistente")) { draw_mod_assistant(*proj, studio_msg(), g_goto_tab); ImGui::EndTabItem(); }
@@ -1589,7 +1628,7 @@ void App::draw_modify() {
                     }
                     ImGui::EndTable();
                 }
-                ImGui::SeparatorText("Paleta personalizada");
+                ui::subsection(ui::IC_IMAGE, "Paleta personalizada");
                 static uint32_t cc[12];
                 static bool cc_init = false;
                 if (!cc_init) {
@@ -1620,7 +1659,7 @@ void App::draw_modify() {
                     proj->ini.set("cores_personalizadas", palette_to_string(cc)); proj->ini.set("paleta_padrao", "personalizada"); proj->save();
                 }
             }
-            ImGui::SeparatorText("Melhorias ligadas por padrão no jogo exportado");
+            ui::subsection(ui::IC_STAR, "Melhorias ligadas por padrão no jogo exportado");
             ImGui::TextColored(COL_DIM, "O jogador pode mudar tudo no menu do jogo, e o modo fidelidade desliga todas de uma vez.");
             auto flag = [&](const char* label, const char* key, const char* tip) {
                 bool v = proj->ini.getb(key, false);
@@ -1703,7 +1742,7 @@ void App::draw_modify() {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("O jogo exportado abre numa tela inicial como um jogo de PC, usando a imagem de abertura ou o ícone de fundo.");
             }
             if (proj->info.sgb_flag == 0x03 && !proj->info.cgb_supported) {
-                ImGui::SeparatorText("Super Game Boy");
+                ui::subsection(ui::IC_MONITOR, "Super Game Boy");
                 ImGui::TextWrapped("Este jogo foi feito com suporte ao Super Game Boy: ele mesmo escolhe cores para cada tela e desenha uma moldura em volta da imagem.");
                 bool v = proj->ini.getb("sgb", true);
                 if (ImGui::Checkbox("Modo Super Game Boy (cores e moldura do próprio jogo)", &v)) {
@@ -1824,7 +1863,7 @@ void App::draw_modify() {
                     notify("Mod criado (" + std::to_string(recs) + " trechos). Ele vai junto ao exportar o jogo.");
                 }
             }
-            ImGui::SeparatorText("Mods do projeto (incluídos na exportação)");
+            ui::subsection(ui::IC_PUZZLE, "Mods do projeto (incluídos na exportação)");
             for (auto& m : plat::list_dir(proj->path("mods/pacotes"), true)) ImGui::BulletText("%s", m.c_str());
             if (ImGui::Button("Abrir pasta de mods")) { plat::make_dirs(proj->path("mods/pacotes")); plat::open_in_explorer(proj->path("mods/pacotes")); }
             ImGui::EndTabItem();
@@ -1833,7 +1872,7 @@ void App::draw_modify() {
             ImGui::TextWrapped("Pacotes HD trocam cada peça (tile) do jogo por uma imagem em alta resolução, sem alterar o jogo. "
                                "Jogue para coletar as peças, redesenhe a folha com todas elas e importe de volta.");
             const std::string mdir = proj->path("hd/modelos");
-            ImGui::SeparatorText("1. Coletar as peças do jogo");
+            ui::subsection(ui::IC_IMAGE, "1. Coletar as peças do jogo");
             ImGui::SetNextItemWidth(160); ImGui::SliderInt("Escala", &hd_scale, 2, 8, "%dx");
             ImGui::SameLine();
             bool smooth = proj->ini.getb("hd_suave", true);
@@ -1855,7 +1894,7 @@ void App::draw_modify() {
                     return n > 0;
                 }, [this](bool ok) { if (ok) notify("Peças coletadas: abra a folha para redesenhar"); });
             }
-            ImGui::SeparatorText("2. Redesenhar");
+            ui::subsection(ui::IC_MODIFY, "2. Redesenhar");
             const bool has_sheet = plat::file_exists(plat::join(mdir, "folha_hd.png"));
             ImGui::BeginDisabled(!has_sheet);
             if (ImGui::Button("Abrir a folha (todas as peças numa imagem)")) plat::open_in_explorer(plat::join(mdir, "folha_hd.png"));
@@ -1878,7 +1917,7 @@ void App::draw_modify() {
                     ImGui::SameLine(); ImGui::Text("%d de %d peças redesenhadas", redrawn, total);
                 }
             }
-            ImGui::SeparatorText("3. Usar no jogo");
+            ui::subsection(ui::IC_PLAY, "3. Usar no jogo");
             if (ImGui::Button("Importar pacote HD pronto (pasta)...")) {
                 std::string d = plat::folder_dialog("Selecione a pasta do pacote HD");
                 if (!d.empty()) { plat::copy_tree(d, proj->path("hd/" + plat::file_name(d))); notify("Pacote importado."); }
@@ -1886,7 +1925,7 @@ void App::draw_modify() {
             bool def = proj->ini.getb("hd_padrao", false);
             if (ImGui::Checkbox("Ativar o primeiro pacote HD por padrão no jogo exportado", &def)) { proj->ini.set("hd_padrao", def ? "1" : "0"); proj->save(); }
             ImGui::TextDisabled("No jogo, o jogador escolhe o pacote em Menu > Vídeo > Pacote HD.");
-            ImGui::SeparatorText("Pacotes do projeto");
+            ui::subsection(ui::IC_FOLDER, "Pacotes do projeto");
             for (auto& p : plat::list_dir(proj->path("hd"), true)) {
                 int total = 0, redrawn = 0; hd_pack_stats(proj->path("hd/" + p), total, redrawn);
                 ImGui::BulletText("%s: %d peças, %d redesenhadas", p.c_str(), total, redrawn);
@@ -1979,7 +2018,7 @@ void App::draw_settings() {
         if (tab_item("Geral")) {
             {
                 // theme picker: the two handhelds, and the shell colours of the colour one
-                ui::section("APARÊNCIA");
+                ui::section(ui::IC_EYE, "APARÊNCIA");
                 const std::string cur = prefs.get("tema", "gbc"), shell = prefs.get("cor_carcaca", "uva");
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 auto handheld = [&](const char* id, const char* label, ImU32 body, bool sel) {
@@ -2032,8 +2071,14 @@ void App::draw_settings() {
                     ImGui::GetStyle().FontScaleMain = ui_scale;
                 }
                 if (ImGui::IsItemDeactivatedAfterEdit()) { prefs.set("tamanho_interface", std::to_string(us)); prefs.save(); set_theme(cur == "gb" ? "gb" : "gbc", shell); }
+                bool ab = prefs.getb("animacao_abertura", true), so = prefs.getb("sons_interface", true);
+                if (ImGui::Checkbox("Animação de abertura", &ab)) { prefs.set("animacao_abertura", ab ? "1" : "0"); prefs.save(); }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("O nome desce na telinha verde e toca um sinal, ao abrir o Studio.\nQualquer tecla ou clique pula.");
+                if (ImGui::Checkbox("Sons da interface", &so)) { prefs.set("sons_interface", so ? "1" : "0"); prefs.save(); ui::sfx_enable(so); if (so) ui::sfx(ui::SFX_OK); }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Ver a abertura")) { boot.title = "NATIVEBOY"; boot.subtitle = "STUDIO " NB_VERSION; boot.start(); }
                 ImGui::EndGroup();
-                ui::section("PASTAS");
+                ui::section(ui::IC_FOLDER, "PASTAS");
             }
             ImGui::Text("Pasta de projetos: %s", projects_root().c_str());
             ImGui::SameLine(); if (ImGui::SmallButton("Alterar##p")) { std::string d = plat::folder_dialog("Pasta de projetos"); if (!d.empty()) { prefs.set("pasta_projetos", d); prefs.save(); } }
@@ -2063,7 +2108,7 @@ void App::draw_settings() {
                     return ensure_runtime_objects(tc, o, log, err);
                 }, [this](bool ok) { if (ok) notify("Compilador funcionando."); else error("Teste do compilador falhou", job.error); });
             }
-            if (job.running) draw_job_panel(200);
+            if (job.running) draw_job_area(200);
             ImGui::EndTabItem();
         }
         if (tab_item("Atualizações")) {
@@ -2285,9 +2330,13 @@ void App::frame() {
     static const char* work_title[] = {"Início", "Jogando (emulação)", "Descompilar", "Converter para PC nativo", "Modificar", "Ferramentas e preferências", "Biblioteca"};
     const std::string wt = std::string(work_title[screen]) + "###area";
     const bool playing = screen == SC_PLAY && player;
+    if (screen != last_screen) { last_screen = screen; screen_t0 = ui::now(); }
+    const float tr = ui::ease_out((float)((ui::now() - screen_t0) / 0.22));   // the new mode fades in and slides up a little
     if (playing) ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin(wt.c_str(), nullptr, ImGuiWindowFlags_NoCollapse | (playing ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0));
     if (playing) ImGui::PopStyleColor();
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.25f + 0.75f * tr);
+    if (tr < 1 && !playing) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (1 - tr) * 10);
     switch (screen) {
     case SC_HOME: draw_home(); break;
     case SC_PLAY: draw_play(play_area); break;
@@ -2298,12 +2347,22 @@ void App::frame() {
     case SC_LIBRARY: draw_library(games_root(), studio_msg()); break;
     default: break;
     }
+    ImGui::PopStyleVar();
     ImGui::End();
     if (playing && player) { player->draw_menu(play_area); player->draw_overlay(play_area); }
     if (playing && show_dbg && player) draw_debugger(*player, &show_dbg);
     if (player && player->want_quit) { close_player(); screen = SC_HOME; }
     SDL_Rect area = play_area;
     draw_dialogs();
+    if (boot.active()) {
+        // the animation takes the clicks while it is on the screen
+        ImGuiViewport* bvp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(bvp->Pos); ImGui::SetNextWindowSize(bvp->Size); ImGui::SetNextWindowFocus();
+        ImGui::Begin("##abertura", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav);
+        ImGui::InvisibleButton("##bloqueio", bvp->Size);
+        ImGui::End();
+        boot.draw();
+    }
     ImGui::Render();
     SDL_SetRenderDrawColor(ren, 14, 15, 18, 255);
     SDL_RenderClear(ren);
@@ -2467,6 +2526,12 @@ int main(int argc_, char** argv_) {
         ui::load_fonts(app.app_dir, 18.0f);
         ImGui::GetStyle().FontScaleMain = app.ui_scale;
         app.set_theme(t, app.prefs.get("cor_carcaca", "uva"));
+        ui::sfx_enable(app.prefs.getb("sons_interface", true));
+        if (app.prefs.getb("animacao_abertura", true) && !getenv("NB_NO_BOOT") && !getenv("NB_TEST_ACTION") && !getenv("NB_TEST_SCREEN")) {
+            app.boot.title = "NATIVEBOY";
+            app.boot.subtitle = "STUDIO " NB_VERSION;
+            app.boot.start();
+        }
     }
     ImGui_ImplSDL2_InitForSDLRenderer(app.win, app.ren);
     ImGui_ImplSDLRenderer2_Init(app.ren);
