@@ -34,7 +34,8 @@ void trace(const char* what) {
     if (!path || !*path) return;
     static FILE* f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "%8u %s\n", (unsigned)SDL_GetTicks(), what);
+    static const auto t0 = std::chrono::steady_clock::now();
+    fprintf(f, "%8lld %s\n", (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), what);
     fflush(f);
 }
 
