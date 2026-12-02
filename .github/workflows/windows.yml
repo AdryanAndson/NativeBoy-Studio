@@ -14,9 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Pacotes do sistema
+        timeout-minutes: 25
         run: |
-          sudo apt-get update
-          sudo apt-get install -y g++ mingw-w64 nsis imagemagick p7zip-full libsdl2-dev fonts-dejavu-core curl
+          # (the Ubuntu mirrors sometimes hang: each try is limited and repeated)
+          for t in 1 2 3; do
+            timeout 300 sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 update && \
+            timeout 600 sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 install -y g++ mingw-w64 nsis imagemagick p7zip-full libsdl2-dev fonts-dejavu-core curl && break
+            echo "nova tentativa ($t)"; sleep 10
+          done
       - name: Dependências fixas
         run: DEPS=$PWD/deps scripts/fetch_deps.sh
       - name: Build Windows
