@@ -48,8 +48,12 @@ jobs:
       - name: Abrir no navegador (Chromium) e jogar
         run: |
           (cd "$WEB/site" && python3 -m http.server 8642 >/dev/null 2>&1 &)
-          mkdir -p telas && cd tests && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.49.1 >/dev/null
-          npx playwright install --with-deps chromium >/dev/null
+          mkdir -p telas && cd tests && npm init -y >/dev/null
+          ok=0; for t in 1 2 3; do npm i --no-audit --no-fund playwright@1.49.1 > ../npm.log 2>&1 && ok=1 && break; sleep 20; done
+          [ $ok = 1 ] || { echo "::error title=Instalação::npm falhou: $(tail -5 ../npm.log | tr '\n' ' ')"; exit 1; }
+          ok=0; for t in 1 2 3; do timeout 600 npx playwright install --with-deps chromium > ../pw.log 2>&1 && ok=1 && break; sleep 20; done
+          [ $ok = 1 ] || { echo "::error title=Instalação::Chromium falhou: $(tail -5 ../pw.log | tr '\n' ' ')"; exit 1; }
+          curl -sf -o /dev/null http://127.0.0.1:8642/index.html || echo "::error title=Servidor::a página não respondeu"
           set -o pipefail
           node navegador_teste.mjs http://127.0.0.1:8642/ ../telas | tee ../nav.log
       - uses: actions/upload-artifact@v4
