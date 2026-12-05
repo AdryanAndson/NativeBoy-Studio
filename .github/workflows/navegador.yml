@@ -47,6 +47,7 @@ jobs:
           echo "::notice title=Tamanho da página::$(du -ch "$WEB"/site/* | tail -1 | cut -f1) ($(ls "$WEB/site" | tr '\n' ' '))"
       - name: Abrir no navegador (Chromium) e jogar
         run: |
+          trap 'echo "::error title=Passo::falhou (linha $LINENO): $BASH_COMMAND"' ERR
           (cd "$WEB/site" && python3 -m http.server 8642 >/dev/null 2>&1 &)
           mkdir -p telas && cd tests && npm init -y >/dev/null
           ok=0; for t in 1 2 3; do npm i --no-audit --no-fund playwright@1.49.1 > ../npm.log 2>&1 && ok=1 && break; sleep 20; done

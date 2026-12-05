@@ -3,12 +3,16 @@
 // usage: node navegador_teste.mjs <url> <screenshots folder>
 import { chromium } from 'playwright';
 import fs from 'fs';
+var logs = [];
 const [url, out] = process.argv.slice(2);
+const crash = (e) => { console.log(`::error title=Teste quebrou::${String(e && e.stack || e).replace(/\n/g, ' ').slice(0, 900)}`);
+  try { console.log(`::error title=Console até aqui::${logs.join(' | ').slice(-900)}`); } catch {} process.exit(1); };
+process.on('uncaughtException', crash);
+process.on('unhandledRejection', crash);
 const notice = (t, m) => console.log(`::notice title=${t}::${m.replace(/\n/g, ' ')}`);
 const fail = (t, m) => { console.log(`::error title=${t}::${m.replace(/\n/g, ' ')}`); process.exitCode = 1; };
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
-const logs = [];
 page.on('console', m => logs.push(`${m.type()}: ${m.text()}`));
 page.on('pageerror', e => logs.push(`ERRO: ${e.message}`));
 const shot = async (name) => {
