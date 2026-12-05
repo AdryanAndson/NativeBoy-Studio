@@ -181,6 +181,8 @@ int main(int argc, char** argv) {
     // the main loop already gives the browser its turn with emscripten_sleep
     SDL_SetHint("SDL_EMSCRIPTEN_ASYNCIFY", "0");
 #endif
+    // (tests on a PC: NB_TOQUE_MOUSE=1 makes the mouse act as a finger)
+    if (getenv("NB_TOQUE_MOUSE")) SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");
     NB_STEP("iniciando SDL");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         plat::message_box(nb_game_name(), std::string("Não foi possível iniciar o vídeo/áudio:\n") + SDL_GetError(), true);

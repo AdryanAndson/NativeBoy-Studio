@@ -135,4 +135,9 @@ std::string key_name(SDL_Scancode sc);
 SDL_Scancode key_from_name(const std::string& s);
 // draw a badge "EMULAÇÃO" / "NATIVO"
 void badge(const char* text, ImU32 color);
+// narrow screens (phones): when stack_labels is on, L() puts a widget's label on the line above it
+// (use as ImGui::SliderInt(ui::L("Volume"), ...)) and check() is a checkbox whose text wraps
+extern bool stack_labels;
+const char* L(const char* label);
+bool check(const char* label, bool* v);
 }

@@ -232,6 +232,7 @@ struct GamePlayer {
         SDL_FPoint dpad{}; float dpad_r = 0;
         SDL_FPoint a{}, b{}; float ab_r = 0;
         SDL_FRect start{}, select{}, menu{}, rewind{}, fast{};
+        SDL_FRect room{};                    // standing up: the room under the picture
     } tpad;
     std::map<int64_t, uint16_t> fingers;     // finger -> buttons it holds (bit 8 = rewind, bit 9 = fast)
     uint8_t touch_bits = 0;                  // Game Boy buttons held by fingers
@@ -246,6 +247,21 @@ struct GamePlayer {
     uint16_t touch_hit(float x, float y, bool first) const;
     void touch_event(const SDL_Event& e);
     void draw_touch(ImDrawList* dl);
+    void draw_menu_content(float uis, bool fid);   // the current section of the menu
+    void draw_menu_phone(const SDL_Rect& area, float uis);
+    void draw_start_screen_phone(const SDL_Rect& area, float uis);
+    SDL_Rect shown_src{0, 0, 160, 144};      // the part of the game's texture on screen (last frame)
+    bool phone_more = false;                 // phones: the "Mais" list of the menu is showing   // the menu on phones: bar on top, tabs at the bottom
+    // "Ajustar botões": the player drags the d-pad, A+B and Start+Select and changes their size
+    bool touch_edit = false;
+    int edit_grp = -1;                       // 0 d-pad, 1 A+B, 2 Select, 3 Start
+    int64_t edit_finger = -1;
+    float edit_v[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    SDL_FRect edit_bar{};                    // the bar of buttons on top (fingers there are not drags)
+    int touch_group_at(float x, float y) const;
+    void touch_edit_begin();
+    void touch_edit_end(bool keep);
+    void draw_touch_editor(const SDL_Rect& area);
     void suspend_save();                     // the app goes to the background (phone): save everything now
     bool want_minimize = false;
     // ---- power on / off animation

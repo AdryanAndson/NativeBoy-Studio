@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a abertura do app (enquanto o jogo carrega): a cor do ícone e o jogo na telinha, no meio -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/icone_fundo" />
+    <item><bitmap android:src="@mipmap/abertura_logo" android:gravity="center" /></item>
+</layer-list>

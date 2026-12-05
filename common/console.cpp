@@ -122,6 +122,9 @@ void GamePlayer::console_layout(const SDL_Rect& area) {
     }
     c.dpad_r = 140 * u; c.ab_r = 72 * u; c.pill_w = 130 * u; c.pill_h = 36 * u; c.icon_r = 22 * u;
     c.menu_btn = P(60, 42); c.min_btn = P(W - 120, 42); c.close_btn = P(W - 60, 42);
+#ifdef NB_MOBILE
+    c.icon_r = 38 * u; c.menu_btn = P(78, 64);       // (a finger needs a bigger menu button)
+#endif
 }
 
 // the body, the screen surround, the buttons (drawn before the game picture)

@@ -216,9 +216,12 @@ void GamePlayer::draw_states_section() {
     ui::subsection(ui::IC_SAVE, "Estados salvos");
     // (wide enough for "Salvar" and "Carregar" side by side at any menu size)
     const float pad = ImGui::GetStyle().FramePadding.x * 2;
-    const float tw = std::max(168.f, (ImGui::CalcTextSize("Carregar").x + pad) * 2 + 8), th = tw * 144.f / 160.f;
+    float tw = std::max(168.f, (ImGui::CalcTextSize("Carregar").x + pad) * 2 + 8);
     float avail = ImGui::GetContentRegionAvail().x;
     int per_row = std::max(1, (int)(avail / (tw + 24)));
+    const bool phone = ui::stack_labels;      // phones: two per line, the buttons one under the other
+    if (phone) { per_row = 2; tw = (avail - ImGui::GetStyle().ItemSpacing.x) / 2 - 1; }
+    const float th = tw * 144.f / 160.f;
     for (int s = 1; s <= 8; s++) {
         ImGui::PushID(s);
         if ((s - 1) % per_row) ImGui::SameLine();
@@ -232,10 +235,12 @@ void GamePlayer::draw_states_section() {
         }
         std::string info = slot_info(s);
         ImGui::Text("%d: %s", s, info.empty() ? "vazio" : info.c_str());
-        if (ImGui::Button("Salvar", ImVec2(tw / 2 - 2, 0))) save_state(s);
-        ImGui::SameLine(0, 4);
+        if (!start_screen) {          // (on the start screen there is no game to save yet)
+            if (ImGui::Button("Salvar", ImVec2(phone ? tw : tw / 2 - 2, 0))) save_state(s);
+            if (!phone) ImGui::SameLine(0, 4);
+        }
         ImGui::BeginDisabled(info.empty());
-        if (ImGui::Button("Carregar", ImVec2(tw / 2 - 2, 0))) { if (load_state(s)) { menu_open = false; start_screen = false; } }
+        if (ImGui::Button("Carregar", ImVec2(phone ? tw : tw / 2 - 2, 0))) { if (load_state(s)) { menu_open = false; start_screen = false; } }
         ImGui::EndDisabled();
         ImGui::EndGroup();
         ImGui::PopID();
@@ -336,7 +341,7 @@ void GamePlayer::draw_cheat_tab() {
     } else {
         ImGui::Text("%zu endereço(s) possível(is)", cands.size());
         ImGui::SetNextItemWidth(120);
-        ImGui::InputInt("##valor", &search_value);
+        ImGui::InputInt(ui::L("##valor"), &search_value);
         search_value = std::max(0, std::min(255, search_value));
         ImGui::SameLine();
         if (ImGui::Button("Valor atual é este")) search_filter(0);
@@ -359,7 +364,7 @@ void GamePlayer::draw_cheat_tab() {
                 ImGui::TableNextColumn();
                 ImGui::SetNextItemWidth(90);
                 if (newval[c.addr] == 0 && v) newval[c.addr] = v;
-                ImGui::InputInt("##n", &newval[c.addr], 0);
+                ImGui::InputInt(ui::L("##n"), &newval[c.addr], 0);
                 newval[c.addr] = std::max(0, std::min(255, newval[c.addr]));
                 ImGui::TableNextColumn();
                 if (ImGui::SmallButton("Mudar")) wr(m, c.addr, (u8)newval[c.addr]);
@@ -515,8 +520,248 @@ std::string GamePlayer::play_time_text() const {
 }
 
 // ------------------------------------------------------------------ title screen
+// ------------------------------------------------------------------ start screen on phones
+// A screen of its own, like an app: the game's picture in a lit LCD (the "continue" picture when there is
+// one), the name in pixel letters, and big buttons within reach of the thumb. Lying down, the picture goes
+// on the left and the buttons on the right.
+void GamePlayer::draw_start_screen_phone(const SDL_Rect& area, float uis) {
+    const ui::Pal& P = ui::pal();
+    ImGui::PushFont(nullptr, ui::base_size * uis);
+    const float fh = ImGui::GetFontSize(), W = (float)area.w, H = (float)area.h;
+    const ImVec2 o((float)area.x, (float)area.y);
+    ImGui::SetNextWindowPos(o);
+    ImGui::SetNextWindowSize(ImVec2(W, H));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+    ImGui::Begin("##inicio_celular", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const double t = ui::now();
+    // ---- background: the body of the handheld in the theme's colours, with a soft light and a dot pattern
+    {
+        const ImU32 top = P.shell, bot = P.shell_dark;
+        dl->AddRectFilledMultiColor(o, ImVec2(o.x + W, o.y + H), top, top, bot, bot);
+        const float g = fh * 1.6f;
+        for (float y = o.y + g / 2; y < o.y + H; y += g)
+            for (float x = o.x + g / 2 + (((int)((y - o.y) / g)) & 1) * g / 2; x < o.x + W; x += g)
+                dl->AddCircleFilled(ImVec2(x, y), fh * 0.08f, IM_COL32(0, 0, 0, 22), 6);
+    }
+    // the picture: the moment where "Continuar" goes back to, or the game's icon, or the live screen
+    const bool has_auto = plat::file_exists(state_path(0));
+    SDL_Texture* pic = has_auto ? thumb(0) : nullptr;
+    ImVec2 uv0(0, 0), uv1(1, 1);
+    if (!title_icon_tried && ren) {
+        title_icon_tried = true;
+        std::vector<uint32_t> px; int w = 0, h = 0;
+        if (load_png(plat::join(base_dir, "assets/icone.png"), px, w, h)) {
+            title_icon = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+            if (title_icon) { SDL_UpdateTexture(title_icon, nullptr, px.data(), w * 4); SDL_SetTextureBlendMode(title_icon, SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(title_icon, w < 128 ? SDL_ScaleModeNearest : SDL_ScaleModeLinear); }
+        }
+    }
+    const bool lying = W > H * 1.15f;
+    if (start_load) {
+        ImGui::SetCursorScreenPos(ImVec2(o.x + W * 0.04f, o.y + H * 0.04f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(fh * 0.8f, fh * 0.7f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(fh * 0.6f, fh * 0.45f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, fh * 0.8f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, (P.card & 0x00FFFFFF) | 0xF4000000);
+        ImGui::BeginChild("carregar", ImVec2(W * 0.92f, H * 0.92f), ImGuiChildFlags_AlwaysUseWindowPadding);
+        ui::stack_labels = true;
+        if (ui::icon_button(ui::IC_BACK, "Voltar", ImVec2(-FLT_MIN, ImGui::GetFrameHeight() * 1.4f))) start_load = false;
+        draw_states_section();
+        ui::stack_labels = false;
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(3);
+        ImGui::End();
+        ImGui::PopFont();
+        if (!start_screen) start_load = false;
+        return;
+    }
+    // ---- regions
+    ImVec2 s0, s1;            // the LCD
+    float col_x, col_w, col_y; // the column of title + buttons
+    if (lying) {
+        const float sh = std::min(H * 0.78f, (W * 0.46f) * 144.f / 160.f);
+        const float sw = sh * 160.f / 144.f;
+        s0 = ImVec2(o.x + W * 0.05f, o.y + (H - sh) / 2); s1 = ImVec2(s0.x + sw, s0.y + sh);
+        col_x = s1.x + W * 0.05f; col_w = o.x + W - W * 0.05f - col_x; col_y = o.y + H * 0.08f;
+    } else {
+        const float sw = std::min(W * 0.84f, H * 0.40f * 160.f / 144.f);
+        const float sh = sw * 144.f / 160.f;
+        s0 = ImVec2(o.x + (W - sw) / 2, o.y + H * 0.09f); s1 = ImVec2(s0.x + sw, s0.y + sh);
+        col_x = o.x + W * 0.07f; col_w = W * 0.86f; col_y = s1.y + fh * 1.6f;
+    }
+    // "NativeBoy" printed above the screen, like on the shell
+    {
+        const float fs = std::max(8.f, std::round(fh * 0.75f / 8.f) * 8.f);
+        const char* brand = "NativeBoy";
+        const ImVec2 bs = ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, brand);
+        const ImVec2 bp(s0.x + (s1.x - s0.x - bs.x) / 2, s0.y - bs.y - fh * 0.9f);
+        if (bp.y > o.y + 2) {
+            dl->AddText(ui::font_pixel, fs, bp, P.print, brand);
+            for (int i = 0; i < 5; i++) dl->AddCircleFilled(ImVec2(bp.x + bs.x + fs * (0.9f + i * 0.75f), bp.y + bs.y / 2), fs * 0.22f, ui::accent(i), 8);
+        }
+    }
+    // ---- the LCD with the picture (a slow shine passes over it)
+    {
+        const float pad = fh * 0.8f;
+        const ImVec2 f0(s0.x - pad, s0.y - pad), f1(s1.x + pad, s1.y + pad * 1.9f);
+        dl->AddRectFilled(ImVec2(f0.x + fh * 0.15f, f0.y + fh * 0.35f), ImVec2(f1.x + fh * 0.15f, f1.y + fh * 0.35f), IM_COL32(0, 0, 0, 70), fh * 0.9f);
+        ui::lcd_frame(dl, f0, f1, fh * 0.9f);
+        ui::led(dl, ImVec2(f0.x + pad * 0.6f, f1.y - pad * 0.85f), fh * 0.2f, true);
+        if (pic) dl->AddImage(ui::tex_ref(pic), s0, s1, uv0, uv1);
+        else {
+            // no picture yet: a title screen of its own on the LCD (the game's icon, the name, a blinking line)
+            const ImU32 lc[4] = {IM_COL32(15, 56, 15, 255), IM_COL32(48, 98, 48, 255), IM_COL32(139, 172, 15, 255), IM_COL32(205, 225, 160, 255)};
+            const bool green = ui::theme_gb || console_gbc() == false;
+            dl->AddRectFilled(s0, s1, green ? lc[3] : IM_COL32(232, 236, 244, 255));
+            const float sw = s1.x - s0.x, sh = s1.y - s0.y;
+            float ty = s0.y + sh * 0.16f;
+            if (title_icon) {
+                const float is = sh * 0.36f;
+                dl->AddImage(ui::tex_ref(title_icon), ImVec2(s0.x + (sw - is) / 2, ty), ImVec2(s0.x + (sw + is) / 2, ty + is));
+                ty += is + sh * 0.06f;
+            } else ty = s0.y + sh * 0.30f;
+            float fs = std::max(8.f, std::floor(sh * 0.12f / 8.f) * 8.f);
+            while (fs > 8 && ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, game_name.c_str()).x > sw * 0.86f) fs -= 8;
+            const ImVec2 nz = ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, game_name.c_str());
+            dl->AddText(ui::font_pixel, fs, ImVec2(s0.x + (sw - nz.x) / 2, ty), green ? lc[0] : IM_COL32(40, 30, 90, 255), game_name.c_str());
+            if ((SDL_GetTicks() / 600) % 2 == 0) {
+                const char* pr = "APERTE START";
+                const float ps = std::max(8.f, std::floor(sh * 0.06f / 8.f) * 8.f);
+                const ImVec2 pz = ui::font_pixel->CalcTextSizeA(ps, FLT_MAX, 0, pr);
+                dl->AddText(ui::font_pixel, ps, ImVec2(s0.x + (sw - pz.x) / 2, s0.y + sh * 0.80f), green ? lc[1] : IM_COL32(90, 80, 140, 255), pr);
+            }
+        }
+        ui::lcd_glass(dl, s0, s1);
+        const float k = (float)std::fmod(t * 0.25, 1.6) - 0.3f;      // the shine
+        if (k > 0 && k < 1) {
+            const float x = s0.x + (s1.x - s0.x) * k, w = (s1.x - s0.x) * 0.18f;
+            dl->PushClipRect(s0, s1, true);
+            dl->AddQuadFilled(ImVec2(x, s0.y), ImVec2(x + w, s0.y), ImVec2(x + w - (s1.y - s0.y) * 0.4f, s1.y), ImVec2(x - (s1.y - s0.y) * 0.4f, s1.y), IM_COL32(255, 255, 255, 24));
+            dl->PopClipRect();
+        }
+        if (has_auto) {
+            const char* tag = "CONTINUAR DAQUI";
+            const float ts = std::max(8.f, std::round(fh * 0.6f / 8.f) * 8.f);
+            const ImVec2 tz = ui::font_pixel->CalcTextSizeA(ts, FLT_MAX, 0, tag);
+            const ImVec2 tp(s0.x + fh * 0.4f, s1.y - tz.y - fh * 0.5f);
+            dl->AddRectFilled(ImVec2(tp.x - fh * 0.3f, tp.y - fh * 0.25f), ImVec2(tp.x + tz.x + fh * 0.3f, tp.y + tz.y + fh * 0.25f), IM_COL32(0, 0, 0, 150), fh * 0.25f);
+            dl->AddText(ui::font_pixel, ts, tp, IM_COL32(255, 255, 255, 230), tag);
+        }
+    }
+    // ---- title and info
+    float y = col_y;
+    {
+        float fs = std::max(16.f, std::floor(std::min(fh * 2.4f, H / 9.f) / 8.f) * 8.f);
+        while (fs > 8 && ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, game_name.c_str()).x > col_w) fs -= 8;
+        const ImVec2 ts = ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, game_name.c_str());
+        const ImVec2 tp(col_x + (col_w - ts.x) / 2, y);
+        dl->AddText(ui::font_pixel, fs, ImVec2(tp.x + fs / 8, tp.y + fs / 8), IM_COL32(0, 0, 0, 120), game_name.c_str());
+        dl->AddText(ui::font_pixel, fs, tp, P.light ? P.lcd[0] : IM_COL32(255, 255, 255, 255), game_name.c_str());
+        y += ts.y + fh * 0.7f;
+        std::string sub = play_seconds >= 60 ? "Tempo de jogo: " + play_time_text() : std::string("Pronto para jogar");
+        if (!achs.empty()) { int n = 0; for (auto& a : achs) n += a.done; sub += "  ·  " + std::to_string(n) + "/" + std::to_string(achs.size()) + " conquistas"; }
+        const float ss = fh * 0.85f;
+        const ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(ss, FLT_MAX, col_w, sub.c_str());
+        const ImVec2 sp(col_x + (col_w - sz.x) / 2, y);
+        dl->AddRectFilled(ImVec2(sp.x - fh * 0.6f, sp.y - fh * 0.25f), ImVec2(sp.x + sz.x + fh * 0.6f, sp.y + sz.y + fh * 0.25f), IM_COL32(0, 0, 0, 60), fh);
+        dl->AddText(ImGui::GetFont(), ss, sp, IM_COL32(255, 255, 255, 225), sub.c_str(), nullptr, col_w);
+        y += sz.y + fh * 1.2f;
+    }
+    // ---- the buttons
+    enum { I_CONT, I_NEW, I_LOAD, I_OPT };
+    struct Item { int id; const char* label; std::string note; ui::Icon ic; };
+    std::vector<Item> items;
+    if (has_auto) items.push_back({I_CONT, "Continuar", slot_info(0), ui::IC_PLAY});
+    items.push_back({I_NEW, has_auto ? "Novo jogo" : "Começar", has_auto ? "" : "Jogo novo", has_auto ? ui::IC_RESET : ui::IC_PLAY});
+    items.push_back({I_LOAD, "Carregar", "", ui::IC_SAVE});
+    items.push_back({I_OPT, "Opções", "", ui::IC_GEAR});
+    const int n = (int)items.size();
+    start_sel = ((start_sel + start_move) % n + n) % n;
+    start_move = 0;
+    int chosen = -1;
+    if (start_go) { chosen = items[start_sel].id; start_go = false; }
+    const bool show_focus = !pads.empty() || !touch_seen;      // (keyboard / controller: the chosen one has a ring)
+    const float gap = fh * 0.6f;
+    const float big = std::max(fh * 3.0f, std::min(fh * 3.8f, (o.y + H - y - fh * 1.5f) / 3.2f)), small = big * 0.82f;
+    // the smaller buttons: all in one row if their names fit, else two per line, else one per line
+    const int rest = n - 1;
+    int per = rest;
+    {
+        auto fits = [&](int k) {
+            const float w = (col_w - gap * (k - 1)) / k;
+            for (int i = 1; i < n; i++) {
+                const float fs = std::max(8.f, std::round(fh * 0.95f / 8.f) * 8.f);
+                const float need = ui::icon_size(fh * 1.2f) + fh * 1.6f + ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, items[i].label).x;
+                if (need > w) return false;
+            }
+            return true;
+        };
+        while (per > 1 && !fits(per)) per--;
+    }
+    const int lines = (rest + per - 1) / per;
+    // the buttons sit low, within reach of the thumbs (as far as the room allows)
+    y = std::max(y, o.y + H - (lying ? H * 0.08f : H * 0.07f) - (big + gap + (small + gap) * lines - gap));
+    const float small_fs = std::max(8.f, std::round(fh * 0.95f / 8.f) * 8.f);
+    auto button = [&](int i, ImVec2 p, ImVec2 sz, bool primary) {
+        const Item& it = items[i];
+        ImGui::SetCursorScreenPos(p);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("b", sz)) chosen = it.id;
+        const bool down = ImGui::IsItemActive();
+        ImGui::PopID();
+        const float r = ui::theme_gb ? fh * 0.35f : sz.y * 0.28f, dy = down ? fh * 0.15f : 0.f;
+        auto darker = [](ImU32 c, float k) { return IM_COL32((int)((c >> IM_COL32_R_SHIFT & 255) * k), (int)((c >> IM_COL32_G_SHIFT & 255) * k), (int)((c >> IM_COL32_B_SHIFT & 255) * k), 255); };
+        const ImU32 face = primary ? darker(ui::accent(3), 0.72f) : (P.card & 0x00FFFFFF) | 0xF0000000;
+        const ImU32 side = primary ? IM_COL32(0, 0, 0, 110) : IM_COL32(0, 0, 0, 70);
+        dl->AddRectFilled(ImVec2(p.x, p.y + fh * 0.22f), ImVec2(p.x + sz.x, p.y + sz.y + fh * 0.22f), side, r);
+        dl->AddRectFilled(ImVec2(p.x, p.y + dy), ImVec2(p.x + sz.x, p.y + sz.y + dy), face, r);
+        dl->AddRectFilled(ImVec2(p.x + r * 0.5f, p.y + dy + fh * 0.12f), ImVec2(p.x + sz.x - r * 0.5f, p.y + dy + sz.y * 0.42f), IM_COL32(255, 255, 255, primary ? 30 : 16), r * 0.8f);
+        if (show_focus && i == start_sel) dl->AddRect(ImVec2(p.x - fh * 0.25f, p.y - fh * 0.25f + dy), ImVec2(p.x + sz.x + fh * 0.25f, p.y + sz.y + fh * 0.25f + dy), IM_COL32(255, 255, 255, (SDL_GetTicks() / 400) % 2 ? 230 : 120), r + fh * 0.2f, 0, fh * 0.15f);
+        const ImU32 tc = primary ? IM_COL32(255, 255, 255, 255) : P.card_text;
+        const float is = ui::icon_size(primary ? std::min(sz.y * 0.5f, fh * 1.8f) : fh * 1.2f);
+        const float fs = primary ? std::max(8.f, std::round(std::min(fh * 1.2f, sz.y * 0.32f) / 8.f) * 8.f) : small_fs;
+        const ImVec2 lz = ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, it.label);
+        const bool note = !it.note.empty() && sz.x > fh * 12;
+        const float nh = note ? fh * 0.8f : 0.f;
+        const float cw = is + fh * 0.6f + lz.x;
+        const float x0 = p.x + std::max(fh * 0.8f, (sz.x - cw) / 2), cy = p.y + dy + sz.y / 2;
+        ui::draw_icon(dl, ImVec2(x0, cy - is / 2), it.ic, is, primary ? IM_COL32(255, 255, 255, 255) : 0, primary ? IM_COL32(255, 255, 255, 170) : ui::accent(i));
+        dl->AddText(ui::font_pixel, fs, ImVec2(x0 + is + fh * 0.6f, cy - (lz.y + nh) / 2), tc, it.label);
+        if (note) dl->AddText(ImGui::GetFont(), nh, ImVec2(x0 + is + fh * 0.6f, cy - (lz.y + nh) / 2 + lz.y + fh * 0.1f), primary ? IM_COL32(255, 255, 255, 200) : P.card_dim, it.note.c_str());
+    };
+    // the first one big on its own line, the others side by side under it
+    button(0, ImVec2(col_x, y), ImVec2(col_w, big), true);
+    y += big + gap;
+    for (int i = 1, k = 0; i < n; ) {
+        const int cnt = std::min(per, n - i);        // (the last line may have fewer: they share its width)
+        const float w = (col_w - gap * (cnt - 1)) / cnt;
+        for (int c = 0; c < cnt; c++, i++, k++) button(i, ImVec2(col_x + (w + gap) * c, y), ImVec2(w, small), false);
+        y += small + gap;
+    }
+    if (chosen >= 0) ui::sfx(ui::SFX_OK);
+    switch (chosen) {
+    case I_CONT: load_state(0); start_screen = false; break;
+    case I_NEW: reset(); start_screen = false; notify(has_auto ? "Novo jogo (o save do cartucho continua valendo)" : "Bom jogo!"); break;
+    case I_LOAD: start_load = true; break;
+    case I_OPT: menu_open = true; want_tab = 1; break;
+    default: break;
+    }
+    ImGui::End();
+    ImGui::PopFont();
+}
+
 void GamePlayer::draw_start_screen(const SDL_Rect& area) {
     float uis = std::max(100, std::min(NB_UI_MAX, cfg.geti("escala_interface", 100))) / 100.f;
+#ifdef NB_MOBILE
+    draw_start_screen_phone(area, uis);
+    return;
+#endif
     float bw = 380 * uis;
     ImGui::SetNextWindowPos(ImVec2((float)area.x, (float)area.y));
     ImGui::SetNextWindowSize(ImVec2((float)area.w, (float)area.h));
@@ -571,10 +816,20 @@ void GamePlayer::draw_start_screen(const SDL_Rect& area) {
     bool has_auto = plat::file_exists(state_path(0));
     if (start_load) {
         ImGui::SetWindowFontScale(uis);
+#ifdef NB_MOBILE
+        y = area.h * 0.06f;
+        ImGui::SetCursorPos(ImVec2(area.w * 0.04f, y));
+        ImGui::BeginChild("load", ImVec2(area.w * 0.92f, area.h - y - area.h * 0.04f), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+        ui::stack_labels = true;
+        if (ui::icon_button(ui::IC_BACK, "Voltar", ImVec2(-FLT_MIN, ImGui::GetFrameHeight() * 1.4f))) start_load = false;
+        draw_states_section();
+        ui::stack_labels = false;
+#else
         ImGui::SetCursorPos(ImVec2(std::max(10.f, cx - 400 * uis), y));
         ImGui::BeginChild("load", ImVec2(std::min(800 * uis, area.w - 20.f), area.h - y - 20), ImGuiChildFlags_Borders);
         draw_states_section();
         if (ImGui::Button("Voltar", ImVec2(200, 0))) start_load = false;
+#endif
         ImGui::EndChild();
         ImGui::End();
         if (!start_screen) start_load = false;      // a state was loaded: the game starts
@@ -791,6 +1046,9 @@ void GamePlayer::draw_gallery_tab() {
 
 // ------------------------------------------------------------------ top bar (appears when the mouse goes to the top)
 void GamePlayer::draw_topbar(const SDL_Rect& area) {
+#ifdef NB_MOBILE
+    return;          // (phones: no mouse to hover the top; the round buttons do this)
+#endif
     if (in_studio || !cfg.getb("barra_superior", true) || mouse_idle) return;
     ImVec2 mp = ImGui::GetIO().MousePos;
     static float shown = 0;

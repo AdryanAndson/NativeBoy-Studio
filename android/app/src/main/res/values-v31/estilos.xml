@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: a abertura do sistema com o ícone do jogo e a cor dele -->
+    <style name="Jogo" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/abertura</item>
+        <item name="android:windowSplashScreenBackground">@color/icone_fundo</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_frente</item>
+    </style>
+</resources>

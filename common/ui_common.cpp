@@ -663,4 +663,39 @@ void badge(const char* text, ImU32 color) {
     ImGui::Dummy(ImVec2(ts.x + 16, ts.y + 10));
     pop_font();
 }
+
+// ------------------------------------------------------------------ narrow screens (phones)
+bool stack_labels = false;
+
+const char* L(const char* label) {
+    if (!stack_labels) return label;
+    // the label goes on its own line, the widget takes the whole width under it
+    const char* end = ImGui::FindRenderedTextEnd(label);
+    if (end == label) return label;              // (no visible label)
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(label, end);
+    ImGui::PopTextWrapPos();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    static char buf[8][256];
+    static int k = 0;
+    k = (k + 1) & 7;
+    snprintf(buf[k], sizeof buf[k], "##%s", label);
+    return buf[k];
+}
+
+bool check(const char* label, bool* v) {
+    if (!stack_labels) return ImGui::Checkbox(label, v);
+    // a long text next to the box wraps onto more lines instead of being cut; touching it also toggles
+    const char* end = ImGui::FindRenderedTextEnd(label);
+    ImGui::PushID(label);
+    bool ch = ImGui::Checkbox("##c", v);
+    ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(label, end);
+    ImGui::PopTextWrapPos();
+    if (ImGui::IsItemClicked()) { *v = !*v; ch = true; }
+    ImGui::PopID();
+    return ch;
+}
 }

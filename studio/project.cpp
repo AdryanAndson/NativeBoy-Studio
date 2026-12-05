@@ -852,6 +852,65 @@ static std::vector<uint32_t> box_resize(const std::vector<uint32_t>& src, int sw
     return out;
 }
 
+// Android icons: the game picture inside a dark LCD bezel (with the red power light), optionally on a
+// rounded square / circle of colour bg. size = the canvas; frac = the bezel's share of it
+static std::vector<uint32_t> compose_icon(const std::vector<uint32_t>& src, int sw, int sh, int size, float frac, uint32_t bg, bool circle) {
+    const int SS = 3, S = size * SS;                    // drawn 3x bigger and shrunk: smooth edges
+    std::vector<uint32_t> big((size_t)S * S, 0);
+    auto blend = [&](int x, int y, uint32_t c) {
+        uint32_t& d = big[(size_t)y * S + x];
+        const unsigned a = c >> 24, da = d >> 24;
+        if (!a) return;
+        const unsigned oa = a + da * (255 - a) / 255;
+        auto ch = [&](int sh2) { const unsigned sc = (c >> sh2) & 255, dc = (d >> sh2) & 255; return oa ? (sc * a + dc * da * (255 - a) / 255) / oa : 0; };
+        d = (oa << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+    };
+    auto rrect = [&](float x0, float y0, float x1, float y1, float r, uint32_t c) {
+        for (int y = std::max(0, (int)y0); y < std::min(S, (int)y1 + 1); y++)
+            for (int x = std::max(0, (int)x0); x < std::min(S, (int)x1 + 1); x++) {
+                const float cx = std::max(x0 + r, std::min(x1 - r, x + 0.5f)), cy = std::max(y0 + r, std::min(y1 - r, y + 0.5f));
+                const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+                if (dx * dx + dy * dy <= r * r && x + 0.5f >= x0 && x + 0.5f <= x1 && y + 0.5f >= y0 && y + 0.5f <= y1) blend(x, y, c);
+            }
+    };
+    if (bg) {
+        if (circle) rrect(0, 0, (float)S, (float)S, S / 2.f, bg | 0xFF000000u);
+        else rrect(0, 0, (float)S, (float)S, S * 0.18f, bg | 0xFF000000u);
+    }
+    const float b = S * frac, bx = (S - b) / 2, by = (S - b) / 2;
+    rrect(bx + b * 0.02f, by + b * 0.05f, bx + b * 1.02f, by + b * 1.05f, b * 0.10f, 0x50000000u);   // shadow
+    rrect(bx, by, bx + b, by + b, b * 0.10f, 0xFF23212Fu);                                           // bezel
+    const float pad = b * 0.10f, iw = b - pad * 2, ih = b - pad * 2.3f;
+    // the picture, keeping its proportions, centred in the bezel's window
+    const float sc = std::min(iw / sw, ih / sh), pw = sw * sc, ph = sh * sc;
+    const float px0 = bx + pad + (iw - pw) / 2, py0 = by + pad + (ih - ph) / 2;
+    for (int y = std::max(0, (int)py0); y < std::min(S, (int)(py0 + ph)); y++)
+        for (int x = std::max(0, (int)px0); x < std::min(S, (int)(px0 + pw)); x++) {
+            const int sx = std::min(sw - 1, (int)((x - px0) / sc)), sy = std::min(sh - 1, (int)((y - py0) / sc));
+            uint32_t c = src[(size_t)sy * sw + sx];
+            if ((c >> 24) == 0) c = 0xFFE0E8D0u;          // (transparent parts: the LCD's light green)
+            blend(x, y, c | 0xFF000000u);
+        }
+    // the power light, bottom left of the bezel
+    const float lr = b * 0.035f, lx = bx + pad * 0.9f, ly = by + b - pad * 0.62f;
+    rrect(lx - lr, ly - lr, lx + lr, ly + lr, lr, 0xFFE8403Au);
+    std::vector<uint32_t> out = box_resize(big, S, S, size, size);
+    return out;
+}
+
+// the background colour of the icons: the icon's average colour, darker and a bit more saturated
+static uint32_t icon_background(const std::vector<uint32_t>& px) {
+    double r = 0, g = 0, b = 0, n = 0;
+    for (uint32_t c : px) if ((c >> 24) > 128) { r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255; n++; }
+    if (n < 1) return 0x4B3A8C;
+    r /= n; g /= n; b /= n;
+    const double l = (r + g + b) / 3;
+    auto f = [&](double v) { v = l + (v - l) * 1.4; v *= 0.55; return (uint32_t)std::max(20.0, std::min(235.0, v)); };
+    uint32_t R = f(r), G = f(g), B = f(b);
+    if (std::abs((int)R - (int)G) < 12 && std::abs((int)G - (int)B) < 12) { R = 75; G = 58; B = 140; }   // grey icon: the NativeBoy purple
+    return (R << 16) | (G << 8) | B;
+}
+
 static void png_to_mem(void* ctx, void* data, int size) { auto* v = (std::vector<u8>*)ctx; v->insert(v->end(), (u8*)data, (u8*)data + size); }
 
 static std::vector<u8> encode_png(const std::vector<uint32_t>& px, int w, int h) {
@@ -1208,18 +1267,33 @@ bool Project::make_android_project(const std::string& games_root, const Toolchai
         props += "nome=" + esc + "\n";
     }
     plat::write_text(plat::join(out_dir, "jogo-android.properties"), props);
-    // launcher icons (the game icon; or the Studio's)
+    // launcher icons and the opening screen, from the game icon (or the Studio's):
+    // the picture in a small LCD bezel with the power light, on a background of the icon's own colour;
+    // adaptive icon (Android 8+), round and square icons for older phones, the logo of the opening screen
     {
         std::vector<uint32_t> px; int w = 0, h = 0;
         if (!load_png(path("build/icone.png"), px, w, h)) load_png(plat::join(plat::exe_dir(), "assets/icon.png"), px, w, h);
         if (w > 0 && h > 0) {
-            const std::pair<const char*, int> dens[] = {{"mdpi", 48}, {"hdpi", 72}, {"xhdpi", 96}, {"xxhdpi", 144}, {"xxxhdpi", 192}};
+            const uint32_t bg = icon_background(px);
+            const std::pair<const char*, float> dens[] = {{"mdpi", 1.f}, {"hdpi", 1.5f}, {"xhdpi", 2.f}, {"xxhdpi", 3.f}, {"xxxhdpi", 4.f}};
             for (auto& d : dens) {
                 const std::string dir2 = plat::join(out_dir, std::string("app/src/main/res/mipmap-") + d.first);
                 plat::make_dirs(dir2);
-                auto ic = box_resize(px, w, h, d.second, d.second);
-                save_png(plat::join(dir2, "ic_launcher.png"), ic.data(), d.second, d.second);
+                const int s48 = (int)(48 * d.second), s108 = (int)(108 * d.second), s160 = (int)(160 * d.second);
+                auto legacy = compose_icon(px, w, h, s48, 0.80f, bg, false);
+                save_png(plat::join(dir2, "ic_launcher.png"), legacy.data(), s48, s48);
+                auto round = compose_icon(px, w, h, s48, 0.74f, bg, true);
+                save_png(plat::join(dir2, "ic_launcher_round.png"), round.data(), s48, s48);
+                auto front = compose_icon(px, w, h, s108, 0.56f, 0, false);      // (inside the adaptive icon's safe zone)
+                save_png(plat::join(dir2, "ic_launcher_frente.png"), front.data(), s108, s108);
+                auto logo = compose_icon(px, w, h, s160, 1.0f, 0, false);
+                save_png(plat::join(dir2, "abertura_logo.png"), logo.data(), s160, s160);
             }
+            char col[16];
+            snprintf(col, sizeof col, "#%06X", (unsigned)(bg & 0xFFFFFF));
+            const std::string vd = plat::join(out_dir, "app/src/main/res/values");
+            plat::make_dirs(vd);
+            plat::write_text(plat::join(vd, "cores.xml"), std::string("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- cor de fundo do ícone e da abertura (tirada do ícone do jogo pelo NativeBoy Studio) -->\n<resources>\n    <color name=\"icone_fundo\">") + col + "</color>\n</resources>\n");
         }
     }
     ini.set("pasta_android", out_dir);

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- tela cheia, com a abertura no fundo até o jogo desenhar o primeiro quadro -->
+    <style name="Jogo" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/abertura</item>
+    </style>
+</resources>

@@ -47,6 +47,16 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.21 (versão Android com cara nova):
+- Botões de toque redesenhados: direcional em cruz com relevo, A e B redondos nas cores do tema que afundam e acendem quando apertados, Start e Select inclinados como no aparelho, e botões redondos com ícones no alto (voltar no tempo, acelerar, menu). Em pé, a parte de baixo da tela vira o corpo do aparelho, com a grade do alto-falante. Estilo "só o contorno" para quem prefere mais discreto.
+- "Ajustar posição e tamanho dos botões" (Opções > Controles): arraste o direcional, A e B, Select e Start com o dedo e aumente ou diminua cada um. Fica guardado separado para o celular em pé e deitado.
+- Deitado, os botões ficam nas laterais, fora da imagem do jogo.
+- Menu feito para o dedo: barra no alto com voltar e o nome da seção, abas com ícones embaixo (Jogo, Imagem, Som, Controles, Mais), itens grandes, rolagem com o dedo, nomes das opções acima de cada controle (nada cortado) e textos que quebram linha. Opções que só fazem sentido no PC (janela, tela cheia, atalhos de teclado) não aparecem no celular.
+- Tela inicial nova no celular: a imagem de onde você parou numa telinha LCD (ou o ícone e o nome do jogo), botões grandes de Continuar, Novo jogo, Carregar e Opções perto do polegar; deitado, a telinha fica à esquerda e os botões à direita.
+- O jogo já vem com melhorias ligadas no celular: imagem ocupando a tela com pixels nítidos, cores mais vivas e luz ambiente nas laterais (dá para desligar no menu).
+- Ícone do app novo: o jogo numa telinha com a luz de ligado, sobre a cor do próprio ícone; ícone adaptativo (Android 8+) e redondo. Abertura do app com a mesma cor e o ícone enquanto o jogo carrega.
+- Controle Bluetooth ou USB: ao conectar, os botões de toque somem e o controle vibra rapidinho; ao desconectar, eles voltam. Na seção Controles aparece o controle conectado e dá para trocar os botões dele.
+
 Novidades da versão 1.20 (jogar no navegador):
 - Versão web do jogo convertido: o jogo roda direto no navegador (Chrome, Edge, Firefox), sem instalar nada, para compartilhar por link, no itch.io ou no GitHub Pages.
 - No Studio, em Converter > Exportar > "Navegador (versão web)":

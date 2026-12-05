@@ -39,39 +39,111 @@ SDL_Rect GamePlayer::touch_game_area(const SDL_Rect& area) const {
     return r;
 }
 
+// the player's own adjustments (the "Ajustar botões" screen), separately standing up and lying down:
+// for the d-pad, A+B, Select and Start, a move (fraction of the smaller side of the screen) and a size
+static const char* touch_pos_key(bool portrait) { return portrait ? "toque_pos_p" : "toque_pos_l"; }
+static void touch_pos_read(const Settings& cfg, bool portrait, float v[12]) {
+    for (int g = 0; g < 4; g++) { v[g * 3] = 0; v[g * 3 + 1] = 0; v[g * 3 + 2] = 1; }
+    const std::string s = cfg.get(touch_pos_key(portrait), "");
+    float t[12];
+    const int n = sscanf(s.c_str(), "%f %f %f %f %f %f %f %f %f %f %f %f", &t[0], &t[1], &t[2], &t[3], &t[4], &t[5], &t[6], &t[7], &t[8], &t[9], &t[10], &t[11]);
+    if (n == 12) for (int i = 0; i < 12; i++) v[i] = t[i];
+    for (int g = 0; g < 4; g++) v[g * 3 + 2] = std::max(0.6f, std::min(1.8f, v[g * 3 + 2]));
+}
+
 void GamePlayer::touch_layout(const SDL_Rect& area) {
     TouchPad& t = tpad;
     portrait = area.h > area.w;
-    t.on = touch_controls_on();
+    t.on = touch_controls_on() || touch_edit;
     if (!t.on) return;
     const float size = std::max(60, std::min(150, cfg.geti("toque_tamanho", 100))) / 100.f;
     const float W = (float)area.w, H = (float)area.h, X = (float)area.x, Y = (float)area.y;
     const float m = std::min(W, H);
+    t.room = {0, 0, 0, 0};
     if (!portrait) {
-        t.dpad_r = m * 0.17f * size;
-        t.dpad = {X + t.dpad_r * 1.25f + W * 0.02f, Y + H * 0.60f};
-        t.ab_r = m * 0.085f * size;
-        t.a = {X + W - t.ab_r * 1.5f - W * 0.02f, Y + H * 0.52f};
-        t.b = {t.a.x - t.ab_r * 2.35f, t.a.y + t.ab_r * 1.05f};
-        const float pw = m * 0.16f * size, ph = m * 0.065f * size;
-        t.select = {X + W / 2 - pw - m * 0.02f, Y + H - ph - m * 0.03f, pw, ph};
-        t.start = {X + W / 2 + m * 0.02f, Y + H - ph - m * 0.03f, pw, ph};
+        // lying down: the picture in the middle, the d-pad under the left thumb, A/B under the right one,
+        // Select and Start at the bottom of each side; all kept out of the picture when there is room
+        const float gw = std::min(W, H * 160.f / 144.f), side = std::max(m * 0.30f, (W - gw) / 2);
+        t.dpad_r = std::min(m * 0.19f, side * 0.40f) * size;
+        t.dpad = {X + side * 0.47f, Y + H * 0.56f};
+        t.ab_r = std::min(m * 0.095f, side * 0.18f) * size;
+        t.a = {X + W - side * 0.25f, Y + H * 0.48f};
+        t.b = {t.a.x - t.ab_r * 2.3f, t.a.y + t.ab_r * 1.0f};
+        const float pw = std::min(m * 0.15f, side * 0.34f) * size, ph = pw * 0.40f;
+        t.select = {X + side - pw - m * 0.02f, Y + H - ph * 1.9f, pw, ph};
+        t.start = {X + W - side + m * 0.02f, Y + H - ph * 1.9f, pw, ph};
     } else {
+        // standing up: the picture on top, the controls in the room below it
         const SDL_Rect g = touch_game_area(area);
         const float top = (float)(g.y + g.h), room = Y + H - top;
-        t.dpad_r = std::min(W * 0.21f, room * 0.30f) * size;
-        t.dpad = {X + W * 0.27f, top + room * 0.42f};
-        t.ab_r = std::min(W * 0.10f, room * 0.15f) * size;
-        t.a = {X + W * 0.83f, top + room * 0.34f};
-        t.b = {t.a.x - t.ab_r * 2.35f, t.a.y + t.ab_r * 1.05f};
-        const float pw = W * 0.18f * size, ph = W * 0.065f * size;
-        t.select = {X + W / 2 - pw - W * 0.03f, top + room * 0.82f, pw, ph};
-        t.start = {X + W / 2 + W * 0.03f, top + room * 0.82f, pw, ph};
+        t.room = {X, top, W, room};
+        t.dpad_r = std::min(W * 0.22f, room * 0.30f) * size;
+        t.dpad = {X + W * 0.28f, top + room * 0.40f};
+        t.ab_r = std::min(W * 0.105f, room * 0.15f) * size;
+        t.a = {X + W * 0.82f, top + room * 0.33f};
+        t.b = {t.a.x - t.ab_r * 2.3f, t.a.y + t.ab_r * 1.0f};
+        const float pw = W * 0.17f * size, ph = W * 0.06f * size;
+        t.select = {X + W / 2 - pw - W * 0.04f, top + room * 0.80f, pw, ph};
+        t.start = {X + W / 2 + W * 0.04f, top + room * 0.80f, pw, ph};
     }
-    const float bs = m * 0.085f;
-    t.menu = {X + W - bs - m * 0.025f, Y + m * 0.025f, bs, bs};
-    t.rewind = {X + m * 0.025f, Y + m * 0.025f, bs * 1.3f, bs};
-    t.fast = {t.rewind.x + t.rewind.w + m * 0.02f, t.rewind.y, bs * 1.3f, bs};
+    // the player's adjustments
+    float v[12];
+    touch_pos_read(cfg, portrait, v);
+    if (touch_edit) for (int i = 0; i < 12; i++) v[i] = edit_v[i];
+    auto clampx = [&](float x, float r) { return std::max(X + r, std::min(X + W - r, x)); };
+    auto clampy = [&](float y, float r) { return std::max(Y + r, std::min(Y + H - r, y)); };
+    t.dpad_r *= v[2];
+    t.dpad = {clampx(t.dpad.x + v[0] * m, t.dpad_r), clampy(t.dpad.y + v[1] * m, t.dpad_r)};
+    {
+        SDL_FPoint mid{(t.a.x + t.b.x) / 2, (t.a.y + t.b.y) / 2};
+        SDL_FPoint nm{mid.x + v[3] * m, mid.y + v[4] * m};
+        const float span = (std::fabs(t.a.x - t.b.x) / 2 + t.ab_r) * v[5];
+        nm = {clampx(nm.x, span), clampy(nm.y, t.ab_r * v[5] * 1.6f)};
+        t.a = {nm.x + (t.a.x - mid.x) * v[5], nm.y + (t.a.y - mid.y) * v[5]};
+        t.b = {nm.x + (t.b.x - mid.x) * v[5], nm.y + (t.b.y - mid.y) * v[5]};
+        t.ab_r *= v[5];
+    }
+    auto pill = [&](SDL_FRect& r, const float* pv) {      // Select and Start move separately
+        const float k = pv[2], w = r.w * k, h = r.h * k;
+        const float cx = clampx(r.x + r.w / 2 + pv[0] * m, w / 2), cy = clampy(r.y + r.h / 2 + pv[1] * m, h);
+        r = {cx - w / 2, cy - h / 2, w, h};
+    };
+    pill(t.select, v + 6);
+    pill(t.start, v + 9);
+    const float bs = m * 0.10f;
+    t.menu = {X + W - bs - m * 0.03f, Y + m * 0.03f, bs, bs};
+    t.rewind = {X + m * 0.03f, Y + m * 0.03f, bs, bs};
+    t.fast = {t.rewind.x + t.rewind.w + m * 0.025f, t.rewind.y, bs, bs};
+}
+
+// which group of buttons is under a point (adjusting screen): 0 d-pad, 1 A+B, 2 Select, 3 Start, -1 none
+int GamePlayer::touch_group_at(float x, float y) const {
+    const TouchPad& t = tpad;
+    auto dist = [&](float px, float py) { return std::sqrt((x - px) * (x - px) + (y - py) * (y - py)); };
+    if (dist(t.dpad.x, t.dpad.y) < t.dpad_r * 1.25f) return 0;
+    const float mx = (t.a.x + t.b.x) / 2, my = (t.a.y + t.b.y) / 2;
+    if (dist(t.a.x, t.a.y) < t.ab_r * 1.4f || dist(t.b.x, t.b.y) < t.ab_r * 1.4f || dist(mx, my) < t.ab_r * 1.2f) return 1;
+    auto in_pill = [&](const SDL_FRect& r) { const float g = r.h; return x > r.x - g && x < r.x + r.w + g && y > r.y - g && y < r.y + r.h + g * 1.6f; };
+    if (in_pill(t.select)) return 2;
+    if (in_pill(t.start)) return 3;
+    return -1;
+}
+
+void GamePlayer::touch_edit_begin() {
+    touch_pos_read(cfg, portrait, edit_v);
+    touch_edit = true; edit_grp = -1; edit_finger = -1;
+    menu_open = false; fingers.clear(); touch_bits = 0;
+}
+
+void GamePlayer::touch_edit_end(bool keep) {
+    if (keep) {
+        char b[160];
+        snprintf(b, sizeof b, "%.3f %.3f %.2f %.3f %.3f %.2f %.3f %.3f %.2f %.3f %.3f %.2f", edit_v[0], edit_v[1], edit_v[2], edit_v[3], edit_v[4], edit_v[5],
+                 edit_v[6], edit_v[7], edit_v[8], edit_v[9], edit_v[10], edit_v[11]);
+        cfg.set(touch_pos_key(portrait), b); cfg.save();
+    }
+    touch_edit = false; edit_grp = -1; edit_finger = -1;
+    menu_open = true; want_tab = 3;              // back to the Controls section
 }
 
 // buttons under a point. first = the finger just touched (the menu button only reacts then;
@@ -125,6 +197,20 @@ void GamePlayer::touch_event(const SDL_Event& e) {
     if (ren) SDL_GetRendererOutputSize(ren, &ow, &oh);
     const float x = e.tfinger.x * ow, y = e.tfinger.y * oh;
     const int64_t id = (int64_t)e.tfinger.fingerId;
+    if (touch_edit) {
+        // adjusting screen: a finger drags the group it landed on (the bar of buttons on top is ImGui's)
+        const bool on_bar = x >= edit_bar.x && x < edit_bar.x + edit_bar.w && y >= edit_bar.y && y < edit_bar.y + edit_bar.h;
+        if (e.type == SDL_FINGERDOWN && !on_bar) {
+            const int g = touch_group_at(x, y);
+            if (g >= 0) { edit_grp = g; edit_finger = id; }
+        } else if (e.type == SDL_FINGERMOTION && id == edit_finger && edit_grp >= 0) {
+            const float m = (float)std::max(1, std::min(ow, oh));
+            edit_v[edit_grp * 3] += e.tfinger.dx * ow / m;
+            edit_v[edit_grp * 3 + 1] += e.tfinger.dy * oh / m;
+            for (int i = 0; i < 2; i++) edit_v[edit_grp * 3 + i] = std::max(-1.5f, std::min(1.5f, edit_v[edit_grp * 3 + i]));
+        } else if (e.type == SDL_FINGERUP && id == edit_finger) edit_finger = -1;
+        return;
+    }
     const bool playing = !menu_open && !start_screen && !ask_continue && !splash_on;
     const uint8_t before = touch_bits;
     if (e.type == SDL_FINGERUP || !playing) fingers.erase(id);
@@ -147,56 +233,189 @@ void GamePlayer::touch_event(const SDL_Event& e) {
     if ((touch_bits & ~before) && haptic && cfg.getb("vibrar_toque", true)) SDL_HapticRumblePlay(haptic, 0.35f, 18);
 }
 
+// colour helpers for the controls
+static ImU32 mix(ImU32 c, ImU32 d, float t) {
+    auto ch = [&](int sh) { const float a = (float)((c >> sh) & 255), b = (float)((d >> sh) & 255); return (ImU32)(a + (b - a) * t + 0.5f) << sh; };
+    return ch(IM_COL32_R_SHIFT) | ch(IM_COL32_G_SHIFT) | ch(IM_COL32_B_SHIFT) | ch(IM_COL32_A_SHIFT);
+}
+static ImU32 with_alpha(ImU32 c, float a) { return (c & ~IM_COL32_A_MASK) | ((ImU32)std::max(0.f, std::min(255.f, a * 255.f)) << IM_COL32_A_SHIFT); }
+
+// a rounded cross (the d-pad body), arms of half-width w and reach r around c, moved by (ox, oy)
+static void cross(ImDrawList* dl, ImVec2 c, float r, float w, ImU32 col, float ox = 0, float oy = 0) {
+    const float rr = w * 0.28f;
+    dl->AddRectFilled(ImVec2(c.x - w + ox, c.y - r + oy), ImVec2(c.x + w + ox, c.y + r + oy), col, rr);
+    dl->AddRectFilled(ImVec2(c.x - r + ox, c.y - w + oy), ImVec2(c.x + r + ox, c.y + w + oy), col, rr);
+}
+
+// a slanted pill (Start / Select, like on the handheld)
+static void slanted_pill(ImDrawList* dl, ImVec2 c, float len, float th, ImU32 col, float oy = 0) {
+    const float ang = -0.42f, ca = std::cos(ang), sa = std::sin(ang);
+    const ImVec2 p0(c.x - ca * len / 2, c.y - sa * len / 2 + oy), p1(c.x + ca * len / 2, c.y + sa * len / 2 + oy);
+    const ImVec2 n(-sa * th / 2, ca * th / 2);
+    dl->AddQuadFilled(ImVec2(p0.x + n.x, p0.y + n.y), ImVec2(p1.x + n.x, p1.y + n.y), ImVec2(p1.x - n.x, p1.y - n.y), ImVec2(p0.x - n.x, p0.y - n.y), col);
+    dl->AddCircleFilled(p0, th / 2, col, 20);
+    dl->AddCircleFilled(p1, th / 2, col, 20);
+}
+
 void GamePlayer::draw_touch(ImDrawList* dl) {
     const TouchPad& t = tpad;
-    if (!t.on || menu_open || start_screen || ask_continue || splash_on || power_state) return;
-    const float op = std::max(15, std::min(100, cfg.geti("toque_opacidade", 55))) / 100.f;
-    const uint8_t held = (uint8_t)(m.buttons | touch_bits);
-    auto col = [&](int r, int g, int b, float a) { return IM_COL32(r, g, b, (int)(255 * a * op)); };
-    const ImU32 line = col(255, 255, 255, 0.85f), fill = col(20, 20, 30, 0.55f), lit = col(140, 200, 255, 0.85f);
-    // d-pad: a rounded cross
-    const float r = t.dpad_r, w = r * 0.62f;
-    const ImVec2 c(t.dpad.x, t.dpad.y);
-    dl->AddCircleFilled(c, r * 1.05f, col(0, 0, 0, 0.25f), 48);
-    dl->AddRectFilled(ImVec2(c.x - w / 2, c.y - r), ImVec2(c.x + w / 2, c.y + r), fill, w * 0.25f);
-    dl->AddRectFilled(ImVec2(c.x - r, c.y - w / 2), ImVec2(c.x + r, c.y + w / 2), fill, w * 0.25f);
-    auto arm = [&](uint8_t bit, float ax, float ay) {
-        const ImVec2 p0(c.x + ax * (w / 2 + 2) - (ay ? w / 2 : 0), c.y + ay * (w / 2 + 2) - (ax ? w / 2 : 0));
-        const ImVec2 a0(ax ? (ax > 0 ? c.x + w / 2 : c.x - r) : c.x - w / 2, ay ? (ay > 0 ? c.y + w / 2 : c.y - r) : c.y - w / 2);
-        const ImVec2 a1(ax ? (ax > 0 ? c.x + r : c.x - w / 2) : c.x + w / 2, ay ? (ay > 0 ? c.y + r : c.y - w / 2) : c.y + w / 2);
-        (void)p0;
-        if (held & bit) dl->AddRectFilled(a0, a1, lit, w * 0.2f);
-        // little triangle pointing out
-        const float k = w * 0.22f, mx = (a0.x + a1.x) / 2, my = (a0.y + a1.y) / 2;
-        if (ax) dl->AddTriangleFilled(ImVec2(mx + ax * k, my), ImVec2(mx - ax * k * 0.6f, my - k), ImVec2(mx - ax * k * 0.6f, my + k), line);
-        else dl->AddTriangleFilled(ImVec2(mx, my + ay * k), ImVec2(mx - k, my - ay * k * 0.6f), ImVec2(mx + k, my - ay * k * 0.6f), line);
+    if (!t.on) return;
+    if (!touch_edit && (menu_open || start_screen || ask_continue || splash_on || power_state)) return;
+    const float op = touch_edit ? 1.f : std::max(15, std::min(100, cfg.geti("toque_opacidade", 60))) / 100.f;
+    const uint8_t held = touch_edit ? 0 : (uint8_t)(m.buttons | touch_bits);
+    const ui::Pal& P = ui::pal();
+    const bool classic = cfg.get("toque_estilo", "aparelho") == "aparelho";   // "aparelho" (solid keys) or "contorno" (outlines)
+    auto A = [&](ImU32 c, float a = 1.f) { return with_alpha(c, ((c >> IM_COL32_A_SHIFT) & 255) / 255.f * a * op); };
+    const ImU32 glow = ui::accent(3), ink = IM_COL32(255, 255, 255, 255);
+    const ImU32 body = ui::theme_gb ? IM_COL32(48, 48, 58, 255) : IM_COL32(40, 36, 58, 255);
+    const ImU32 well = IM_COL32(0, 0, 0, 70);
+    ImFont* px = ui::font_pixel;
+
+    // standing up: the room under the picture is the body of the handheld (theme colour, a speaker grille)
+    if (t.room.h > 0 && classic) {
+        const ImVec2 r0(t.room.x, t.room.y), r1(t.room.x + t.room.w, t.room.y + t.room.h);
+        dl->AddRectFilledMultiColor(r0, r1, P.shell, P.shell, P.shell_dark, P.shell_dark);
+        dl->AddLine(r0, ImVec2(r1.x, r0.y), IM_COL32(0, 0, 0, 60), 2.f);
+        const float g = std::min(t.room.w, t.room.h) * 0.026f;
+        for (int row = 0; row < 4; row++)
+            for (int col = 0; col < 4 - (row & 1); col++)
+                dl->AddCircleFilled(ImVec2(r1.x - g * 1.6f - (col * 2 + (row & 1)) * g, r1.y - g * 1.4f - row * g * 1.6f), g * 0.38f, IM_COL32(0, 0, 0, 55), 10);
+    }
+
+    // ---- d-pad
+    {
+        const float r = t.dpad_r * 0.86f, w = r * 0.33f, sh = r * 0.07f;
+        const ImVec2 c(t.dpad.x, t.dpad.y);
+        dl->AddCircleFilled(c, t.dpad_r * 1.02f, A(well), 64);                         // the hollow in the body
+        if (classic) {
+            cross(dl, c, r, w, A(IM_COL32(0, 0, 0, 150)), 0, sh);                       // shadow
+            cross(dl, c, r, w, A(body));
+            cross(dl, c, r - w * 0.18f, w * 0.72f, A(mix(body, IM_COL32(255, 255, 255, 255), 0.10f)), 0, -w * 0.10f);   // light from above
+            dl->AddCircleFilled(c, w * 0.42f, A(mix(body, IM_COL32(0, 0, 0, 255), 0.35f)), 24);   // the dimple in the middle
+        } else {
+            cross(dl, c, r, w, A(IM_COL32(20, 20, 30, 120)));
+            const float rr = w * 0.28f;
+            dl->AddRect(ImVec2(c.x - w, c.y - r), ImVec2(c.x + w, c.y + r), A(ink, 0.85f), rr, 0, 2.f);
+            dl->AddRect(ImVec2(c.x - r, c.y - w), ImVec2(c.x + r, c.y + w), A(ink, 0.85f), rr, 0, 2.f);
+        }
+        // arrows; the pressed arm lights up
+        auto arm = [&](uint8_t bit, float ax, float ay) {
+            const float mx = c.x + ax * r * 0.62f, my = c.y + ay * r * 0.62f, k = w * 0.42f;
+            if (held & bit) {
+                const ImVec2 a0(ax ? std::min(c.x + ax * w * 0.9f, c.x + ax * r) : c.x - w, ay ? std::min(c.y + ay * w * 0.9f, c.y + ay * r) : c.y - w);
+                const ImVec2 a1(ax ? std::max(c.x + ax * w * 0.9f, c.x + ax * r) : c.x + w, ay ? std::max(c.y + ay * w * 0.9f, c.y + ay * r) : c.y + w);
+                dl->AddRectFilled(a0, a1, A(glow, 0.85f), w * 0.28f);
+            }
+            const ImU32 ac = A(held & bit ? ink : IM_COL32(255, 255, 255, 170));
+            if (ax) dl->AddTriangleFilled(ImVec2(mx + ax * k, my), ImVec2(mx - ax * k * 0.7f, my - k), ImVec2(mx - ax * k * 0.7f, my + k), ac);
+            else dl->AddTriangleFilled(ImVec2(mx, my + ay * k), ImVec2(mx - k, my - ay * k * 0.7f), ImVec2(mx + k, my - ay * k * 0.7f), ac);
+        };
+        arm(BTN_RIGHT, 1, 0); arm(BTN_LEFT, -1, 0); arm(BTN_UP, 0, -1); arm(BTN_DOWN, 0, 1);
+    }
+    // ---- A and B: round keys in the theme's colours that sink when pressed
+    auto key = [&](SDL_FPoint p, bool on, const char* label, ImU32 kc) {
+        const float r = t.ab_r, sh = r * 0.12f, dy = on ? sh * 0.8f : 0.f;
+        const ImVec2 c(p.x, p.y);
+        dl->AddCircleFilled(c, r * 1.14f, A(well), 48);
+        if (classic) {
+            dl->AddCircleFilled(ImVec2(c.x, c.y + sh), r, A(mix(kc, IM_COL32(0, 0, 0, 255), 0.5f)), 48);   // the side of the key
+            dl->AddCircleFilled(ImVec2(c.x, c.y + dy), r, A(on ? mix(kc, glow, 0.35f) : kc), 48);
+            dl->AddCircleFilled(ImVec2(c.x - r * 0.28f, c.y - r * 0.30f + dy), r * 0.42f, A(IM_COL32(255, 255, 255, 40)), 32);   // shine
+        } else {
+            dl->AddCircleFilled(c, r, A(on ? with_alpha(glow, 0.85f) : IM_COL32(20, 20, 30, 120)), 48);
+            dl->AddCircle(c, r, A(ink, 0.85f), 48, 2.f);
+        }
+        if (on) dl->AddCircle(ImVec2(c.x, c.y + dy), r * 1.08f, A(glow, 0.9f), 48, std::max(2.f, r * 0.08f));
+        const float fs = std::max(8.f, std::round(r * 0.8f / 8.f) * 8.f);
+        const ImVec2 ts = px->CalcTextSizeA(fs, FLT_MAX, 0, label);
+        dl->AddText(px, fs, ImVec2(c.x - ts.x / 2 + fs / 8, c.y - ts.y / 2 + dy + fs / 8), A(IM_COL32(0, 0, 0, 110)), label);
+        dl->AddText(px, fs, ImVec2(c.x - ts.x / 2, c.y - ts.y / 2 + dy), A(ink, 0.95f), label);
     };
-    arm(BTN_RIGHT, 1, 0); arm(BTN_LEFT, -1, 0); arm(BTN_UP, 0, -1); arm(BTN_DOWN, 0, 1);
-    dl->AddRect(ImVec2(c.x - w / 2, c.y - r), ImVec2(c.x + w / 2, c.y + r), line, w * 0.25f, 0, 2.f);
-    dl->AddRect(ImVec2(c.x - r, c.y - w / 2), ImVec2(c.x + r, c.y + w / 2), line, w * 0.25f, 0, 2.f);
-    // A and B
-    const float fs = t.ab_r * 0.8f;
-    auto round_button = [&](SDL_FPoint p, bool on, const char* label) {
-        dl->AddCircleFilled(ImVec2(p.x, p.y), t.ab_r, on ? lit : fill, 40);
-        dl->AddCircle(ImVec2(p.x, p.y), t.ab_r, line, 40, 2.f);
-        ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(fs, 1e9f, 0, label);
-        dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x - ts.x / 2, p.y - ts.y / 2), line, label);
-    };
-    round_button(t.a, held & BTN_A, "A");
-    round_button(t.b, held & BTN_B, "B");
-    // Start, Select and the top buttons
+    key(t.b, held & BTN_B, "B", P.key_b);
+    key(t.a, held & BTN_A, "A", P.key_a);
+    // ---- Start and Select: slanted pills with the name printed under them
     auto pill = [&](const SDL_FRect& rr, bool on, const char* label) {
-        dl->AddRectFilled(ImVec2(rr.x, rr.y), ImVec2(rr.x + rr.w, rr.y + rr.h), on ? lit : fill, rr.h / 2);
-        dl->AddRect(ImVec2(rr.x, rr.y), ImVec2(rr.x + rr.w, rr.y + rr.h), line, rr.h / 2, 0, 2.f);
-        const float f2 = rr.h * 0.5f;
-        ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(f2, 1e9f, 0, label);
-        dl->AddText(ImGui::GetFont(), f2, ImVec2(rr.x + (rr.w - ts.x) / 2, rr.y + (rr.h - ts.y) / 2), line, label);
+        const ImVec2 c(rr.x + rr.w / 2, rr.y + rr.h * 0.45f);
+        const float len = rr.w * 0.78f, th = rr.h * 0.62f;
+        if (classic) {
+            slanted_pill(dl, c, len, th, A(IM_COL32(0, 0, 0, 140)), th * 0.18f);
+            slanted_pill(dl, c, len, th, A(on ? glow : body), on ? th * 0.12f : 0.f);
+        } else slanted_pill(dl, c, len, th, A(on ? glow : IM_COL32(255, 255, 255, 120)));
+        const float fs = std::max(8.f, std::round(rr.h * 0.42f / 8.f) * 8.f) * 0.75f;
+        const ImVec2 ts = px->CalcTextSizeA(fs, FLT_MAX, 0, label);
+        dl->AddText(px, fs, ImVec2(c.x - ts.x / 2, rr.y + rr.h * 0.95f), t.room.h > 0 && classic ? P.print : A(IM_COL32(255, 255, 255, 200)), label);
     };
     pill(t.select, held & BTN_SELECT, "SELECT");
     pill(t.start, held & BTN_START, "START");
-    pill(t.menu, false, "≡");
-    if (cfg.getb("rebobinar", true) && !fidelity()) pill(t.rewind, rewind_touch_hold, "<<");
-    pill(t.fast, fast_touch_hold, ">>");
+    if (touch_edit) return;
+    // ---- the round chips at the top: menu, rewind, fast
+    auto chip = [&](const SDL_FRect& rr, bool on, ui::Icon ic) {
+        const ImVec2 c(rr.x + rr.w / 2, rr.y + rr.h / 2);
+        dl->AddCircleFilled(c, rr.w / 2, A(on ? with_alpha(glow, 0.9f) : IM_COL32(15, 15, 25, 150)), 32);
+        dl->AddCircle(c, rr.w / 2, A(IM_COL32(255, 255, 255, 90)), 32, 1.5f);
+        const float is = ui::icon_size(rr.w * 0.55f);
+        ui::draw_icon(dl, ImVec2(c.x - is / 2, c.y - is / 2), ic, is, A(ink, 0.95f), A(IM_COL32(200, 200, 220, 255), 0.95f));
+    };
+    chip(t.menu, false, ui::IC_MENU);
+    if (cfg.getb("rebobinar", true) && !fidelity()) chip(t.rewind, rewind_touch_hold, ui::IC_REWIND);
+    chip(t.fast, fast_touch_hold, ui::IC_FAST);
+}
+
+// the adjusting screen: the controls over the paused game, a bar on top with the size buttons
+void GamePlayer::draw_touch_editor(const SDL_Rect& area) {
+    if (!touch_edit) return;
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    bg->AddRectFilled(ImVec2((float)area.x, (float)area.y), ImVec2((float)(area.x + area.w), (float)(area.y + area.h)), IM_COL32(0, 0, 0, 90));
+    // outlines around the groups; the one being moved is lit
+    const TouchPad& t = tpad;
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    auto outline = [&](ImVec2 a, ImVec2 b, int g) {
+        const ImU32 c = g == edit_grp ? ui::accent(3) : IM_COL32(255, 255, 255, 140);
+        fg->AddRect(a, b, c, 12.f, 0, g == edit_grp ? 3.f : 1.5f);
+    };
+    outline(ImVec2(t.dpad.x - t.dpad_r * 1.1f, t.dpad.y - t.dpad_r * 1.1f), ImVec2(t.dpad.x + t.dpad_r * 1.1f, t.dpad.y + t.dpad_r * 1.1f), 0);
+    outline(ImVec2(std::min(t.a.x, t.b.x) - t.ab_r * 1.25f, std::min(t.a.y, t.b.y) - t.ab_r * 1.25f), ImVec2(std::max(t.a.x, t.b.x) + t.ab_r * 1.25f, std::max(t.a.y, t.b.y) + t.ab_r * 1.25f), 1);
+    outline(ImVec2(t.select.x - 8, t.select.y - t.select.h * 0.4f), ImVec2(t.select.x + t.select.w + 8, t.select.y + t.select.h * 1.9f), 2);
+    outline(ImVec2(t.start.x - 8, t.start.y - t.start.h * 0.4f), ImVec2(t.start.x + t.start.w + 8, t.start.y + t.start.h * 1.9f), 3);
+
+    float uis = std::max(100, std::min(NB_UI_MAX, cfg.geti("escala_interface", 100))) / 100.f;
+    ImGui::PushFont(nullptr, ui::base_size * uis);
+    const float bw = std::min((float)area.w - 16, 560.f * uis);
+    ImGui::SetNextWindowPos(ImVec2(area.x + (area.w - bw) / 2, (float)area.y + 8));
+    ImGui::SetNextWindowSize(ImVec2(bw, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * uis, 10 * uis));
+    ImGui::Begin("##ajustar", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar(2);
+    static const char* names[4] = {"Direcional", "A e B", "Select", "Start"};
+    ui::icon(ui::IC_MOVE);
+    ImGui::SameLine();
+    ImGui::TextWrapped("%s", edit_grp < 0 ? "Arraste os botões com o dedo. Toque num grupo para mudar o tamanho." : names[edit_grp]);
+    const float gap = ImGui::GetStyle().ItemSpacing.x, w4 = (ImGui::GetContentRegionAvail().x - gap * 3) / 4;
+    const float bh = ImGui::GetFrameHeight() * 1.25f;
+    ImGui::BeginDisabled(edit_grp < 0);
+    if (ImGui::Button("Menor", ImVec2(w4, bh)) && edit_grp >= 0) edit_v[edit_grp * 3 + 2] = std::max(0.6f, edit_v[edit_grp * 3 + 2] - 0.1f);
+    ImGui::SameLine();
+    if (ImGui::Button("Maior", ImVec2(w4, bh)) && edit_grp >= 0) edit_v[edit_grp * 3 + 2] = std::min(1.8f, edit_v[edit_grp * 3 + 2] + 0.1f);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Padrão", ImVec2(w4, bh))) { for (int g = 0; g < 4; g++) { edit_v[g * 3] = edit_v[g * 3 + 1] = 0; edit_v[g * 3 + 2] = 1; } }
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    const bool done = ImGui::Button("Pronto", ImVec2(w4, bh));
+    ImGui::PopStyleColor();
+    const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    edit_bar = {wp.x, wp.y, ws.x, ws.y};
+    ImGui::End();
+    ImGui::PopFont();
+    {   // the orientation being adjusted
+        const char* o = portrait ? "Ajustando: celular em pé (deite o celular para ajustar deitado)" : "Ajustando: celular deitado (fique em pé para ajustar em pé)";
+        const ImVec2 ts = ImGui::CalcTextSize(o, nullptr, false, area.w - 24.f);
+        const ImVec2 p(area.x + (area.w - ts.x) / 2, edit_bar.y + edit_bar.h + 8);
+        fg->AddRectFilled(ImVec2(p.x - 8, p.y - 4), ImVec2(p.x + ts.x + 8, p.y + ts.y + 4), IM_COL32(0, 0, 0, 170), 6);
+        fg->AddText(ImGui::GetFont(), ImGui::GetFontSize(), p, IM_COL32(255, 255, 255, 230), o, nullptr, area.w - 24.f);
+    }
+    if (done) touch_edit_end(true);
 }
 
 // the phone sends the app to the background (home button, a call): save everything as if closing,

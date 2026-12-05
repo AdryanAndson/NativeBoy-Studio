@@ -222,6 +222,15 @@ bool GamePlayer::start(const std::vector<u8>& rom, const std::string& bd, const 
         cfg.seti("escala_interface", std::max(120, std::min(NB_UI_MAX, ui)));
     }
     if (!cfg.kv.count("run_ahead")) cfg.seti("run_ahead", 0);
+    // the phone version comes with the picture improvements on (once: the player can turn them off)
+    if (!cfg.kv.count("melhorias_celular")) {
+        cfg.set("melhorias_celular", "1");
+        cfg.set("escala", "nitida");             // the whole screen, pixels still sharp
+        if (cfg.geti("cores_vivas", 0) == 0) cfg.seti("cores_vivas", 25);
+        cfg.set("correcao_cor", "1");
+        cfg.set("fundo_laterais", "desfocado");  // lying down: the game's light at the sides
+        cfg.save();
+    }
     if (!haptic && SDL_InitSubSystem(SDL_INIT_HAPTIC) == 0 && SDL_NumHaptics() > 0) {
         haptic = SDL_HapticOpen(0);
         if (haptic && SDL_HapticRumbleInit(haptic) != 0) { SDL_HapticClose(haptic); haptic = nullptr; }
@@ -403,6 +412,8 @@ void GamePlayer::handle_event(const SDL_Event& e) {
     // phone "back" button: opens / closes the menu
     if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_AC_BACK && !e.key.repeat) {
         if (start_screen && !menu_open) return;
+        if (touch_edit) { touch_edit_end(false); return; }
+        if (menu_open && !phone_more && menu_tab >= 4) { phone_more = true; return; }
         menu_open = !menu_open; return;
     }
     const bool from_touch = (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) ? e.button.which == SDL_TOUCH_MOUSEID
@@ -429,12 +440,24 @@ void GamePlayer::handle_event(const SDL_Event& e) {
         if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) mouse_buttons = 0;
     }
     if (e.type == SDL_CONTROLLERDEVICEADDED) {
+        // (a controller already open at the start also sends this event: it is not opened twice)
         SDL_GameController* c = SDL_GameControllerOpen(e.cdevice.which);
-        if (c) { pads.push_back(c); notify(std::string("Controle conectado: ") + (SDL_GameControllerName(c) ? SDL_GameControllerName(c) : "")); }
+        if (c && std::find(pads.begin(), pads.end(), c) != pads.end()) SDL_GameControllerClose(c);
+        else if (c) {
+            pads.push_back(c);
+            notify(std::string("Controle conectado: ") + (SDL_GameControllerName(c) ? SDL_GameControllerName(c) : ""));
+            touch_hidden_at = SDL_GetTicks();             // the touch buttons get out of the way
+            SDL_GameControllerRumble(c, 0x5000, 0x5000, 120);
+        }
     }
     if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
         for (size_t i = 0; i < pads.size(); i++)
-            if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == e.cdevice.which) { SDL_GameControllerClose(pads[i]); pads.erase(pads.begin() + i); notify("Controle desconectado"); break; }
+            if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == e.cdevice.which) {
+                SDL_GameControllerClose(pads[i]); pads.erase(pads.begin() + i);
+                notify("Controle desconectado");
+                if (pads.empty()) touch_hidden_at = 0;    // back to the touch buttons
+                break;
+            }
     }
     if (splash_on && splash_t0 && SDL_GetTicks() - splash_t0 > 300 &&
         (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_MOUSEBUTTONDOWN)) { splash_on = false; return; }
@@ -563,7 +586,7 @@ void GamePlayer::update() {
     }
 
     if (power_state == 1 || power_state == 2 || splash_on || ask_continue || start_screen) { ui::idle(5); return; }
-    if (paused || menu_open) { ui::idle(5); return; }
+    if (paused || menu_open || touch_edit) { ui::idle(5); return; }
     // rewind: one saved moment back per displayed frame (2 game frames each)
     rewinding = rewind_in && !fidelity() && cfg.getb("rebobinar", true);
     if (rewinding) {
@@ -1094,6 +1117,7 @@ void GamePlayer::render_game(SDL_Renderer* r, const SDL_Rect& area) {
     }
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     if (!drawn) SDL_RenderCopy(r, tex, &src, &dst);
+    shown_src = src;
     if (!fid && cfg.geti("brilho", 0) > 0 && vs.base_px && !vs.extended) render_bloom(r, dst);
 }
 
@@ -1104,6 +1128,7 @@ void GamePlayer::draw_overlay(const SDL_Rect& area) {
     power_labels(power_screen);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     draw_touch(ImGui::GetBackgroundDrawList());
+    draw_touch_editor(area);
     // achievement toasts (top right, stacked)
     Uint32 now_t = SDL_GetTicks();
     toasts.erase(std::remove_if(toasts.begin(), toasts.end(), [&](const Toast& t) { return now_t > t.until; }), toasts.end());
@@ -1180,7 +1205,7 @@ static bool combo_setting(Settings& cfg, const char* label, const char* key, con
     std::string cur = cfg.get(key, def);
     int idx = 0;
     for (int i = 0; i < n; i++) if (cur == ids[i]) idx = i;
-    bool ch = ImGui::Combo(label, &idx, names, n);
+    bool ch = ImGui::Combo(ui::L(label), &idx, names, n);
     if (ch) { cfg.set(key, ids[idx]); cfg.save(); }
     return ch;
 }
@@ -1230,6 +1255,11 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
     if (start_screen && !menu_open) { draw_start_screen(area); return; }
     if (!menu_open) { draw_topbar(area); g_menu_was_open = false; return; }
     float uis = std::max(100, std::min(NB_UI_MAX, cfg.geti("escala_interface", 100))) / 100.f;
+#ifdef NB_MOBILE
+    g_menu_was_open = true;
+    draw_menu_phone(area, uis);
+    return;
+#endif
     // pause screen: the whole window, the game dimmed behind it, sections listed on the left
     static const char* sections[10] = {"Jogo", "Vídeo", "Áudio", "Controles", "Trapaças", "Acessibilidade", "Mods", "Sobre", "Conquistas", "Capturas"};
     static const ui::Icon sec_icon[10] = {ui::IC_PLAY, ui::IC_MONITOR, ui::IC_SPEAKER, ui::IC_PAD, ui::IC_KEY, ui::IC_EYE, ui::IC_PUZZLE, ui::IC_INFO, ui::IC_STAR, ui::IC_CAMERA};
@@ -1284,7 +1314,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
     else ui::badge(narrow ? "NATIVO" : "EXECUTÁVEL NATIVO RECOMPILADO", IM_COL32(30, 130, 90, 255));
     ImGui::SameLine();
     bool fid = fidelity();
-    if (ImGui::Checkbox("Fidelidade ao original", &fid)) {
+    if (ui::check("Fidelidade ao original", &fid)) {
         cfg.set("fidelity", fid ? "1" : "0"); cfg.save(); reset(); want_resize = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Joga exatamente como no aparelho original: desliga widescreen, filtros, trapaças e todas as melhorias.");
@@ -1349,19 +1379,45 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
     ImGui::TextUnformatted(sections[menu_tab]);
     ImGui::PopFont();
     ImGui::Separator();
+    draw_menu_content(uis, fid);
+    ImGui::EndChild();
+    ImGui::EndGroup();
+    want_tab = -1;
+    ImGui::End();
+    ImGui::PopFont();
+    ImGui::PopStyleVar();
+}
+
+// the contents of the current section of the menu (the same on PCs and phones)
+void GamePlayer::draw_menu_content(float uis, bool fid) {
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);       // leaves room for the labels on the right
     auto tab = [&](const char*, int idx) { return menu_tab == idx; };
     {
         if (tab("Jogo", 0)) {
+            if (ui::stack_labels) {
+                // phones: big buttons, one per line
+                const float bh = ImGui::GetFrameHeight() * 1.35f;
+                if (ui::icon_button(ui::IC_PLAY, "Continuar jogando", ImVec2(-FLT_MIN, bh), true)) menu_open = false;
+                const float hw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
+                if (ui::icon_button(ui::IC_RESET, "Reiniciar", ImVec2(hw, bh))) { reset(); menu_open = false; }
+                ImGui::SameLine();
+                if (ui::icon_button(ui::IC_HOME, "Tela inicial", ImVec2(hw, bh))) { save_state(0); start_screen = true; menu_open = false; }
+            } else {
             const int nb = in_studio ? 2 : 3;
             const float bwd = std::min(200.f * uis, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * (nb - 1)) / nb);
             if (ImGui::Button("Continuar", ImVec2(bwd, 0))) menu_open = false;
             ImGui::SameLine();
             if (ImGui::Button("Reiniciar", ImVec2(bwd, 0))) { reset(); menu_open = false; }
             if (!in_studio) { ImGui::SameLine(); if (ImGui::Button("Tela inicial", ImVec2(bwd, 0))) { save_state(0); start_screen = true; menu_open = false; } }
+            }
             draw_timeline_section();
             draw_states_section();
             ui::subsection(ui::IC_GEAR, "Outros");
+#ifdef NB_MOBILE
+            if (ImGui::Button("Capturar tela")) screenshot();
+            if (flow_button(video.on() ? "Parar vídeo" : "Gravar vídeo com som")) { toggle_video(); menu_open = false; }
+            if (m.cart.info.has_battery) ImGui::TextDisabled("O progresso do cartucho é salvo automaticamente.");
+#else
             if (ImGui::Button("Capturar tela (F12)")) screenshot();
             if (flow_button(gif.on() ? "Parar GIF (F6)" : "Gravar GIF (F6)")) { toggle_gif(); menu_open = false; }
             if (flow_button(video.on() ? "Parar vídeo (F7)" : "Gravar vídeo com som (F7)")) { toggle_video(); menu_open = false; }
@@ -1371,15 +1427,16 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("Atalhos: Esc/F1 menu, F5 salvar estado, F8 carregar, F6 gravar GIF, F7 gravar vídeo, F11 tela cheia, F12 captura, P pausa, Tab acelerar, Backspace voltar no tempo");
             ImGui::PopStyleColor();
+#endif
             ui::subsection(ui::IC_PAD, "Cabo link (2 jogadores pela rede ou pela internet)");
             draw_link_section(uis);
             if (m.cart.info.has_rumble) {
                 bool vb = cfg.getb("vibracao", true);
-                if (ImGui::Checkbox("Vibração no controle (cartucho com motor de vibração)", &vb)) { cfg.set("vibracao", vb ? "1" : "0"); cfg.save(); }
+                if (ui::check("Vibração no controle (cartucho com motor de vibração)", &vb)) { cfg.set("vibracao", vb ? "1" : "0"); cfg.save(); }
             }
             if (m.cart.info.mbc == 7) ImGui::TextDisabled("Cartucho com sensor de inclinação: incline com o analógico direito ou as teclas I, J, K, L.");
             ImGui::Spacing();
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NB_MOBILE)   // (phones: in "Mais")
             if (ImGui::Button("Sair do jogo", ImVec2(200, 0))) want_quit = true;
 #endif
             
@@ -1409,18 +1466,19 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                     static const char* cc_names[] = {"Cinza clássico", "Roxo translúcido", "Roxo", "Amarelo", "Azul-petróleo", "Vermelho", "Verde", "Preto"};
                     combo_setting(cfg, "Cor do aparelho", "console_cor", cc_ids, cc_names, 8, console_gbc() ? "roxo_translucido" : "cinza");
                     bool refl = cfg.getb("console_reflexo", true);
-                    if (ImGui::Checkbox("Reflexo no vidro da tela", &refl)) { cfg.set("console_reflexo", refl ? "1" : "0"); cfg.save(); }
+                    if (ui::check("Reflexo no vidro da tela", &refl)) { cfg.set("console_reflexo", refl ? "1" : "0"); cfg.save(); }
                 }
                 bool anim = cfg.getb("animacao_ligar", true);
-                if (ImGui::Checkbox("Ligar e desligar como o aparelho", &anim)) { cfg.set("animacao_ligar", anim ? "1" : "0"); cfg.save(); }
+                if (ui::check("Ligar e desligar como o aparelho", &anim)) { cfg.set("animacao_ligar", anim ? "1" : "0"); cfg.save(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ao abrir: a tela acende, o nome NativeBoy desce e toca um som curto. Ao fechar: a tela apaga.");
-                if (anim) { ImGui::SameLine(); bool snd = cfg.getb("animacao_som", true); if (ImGui::Checkbox("com som", &snd)) { cfg.set("animacao_som", snd ? "1" : "0"); cfg.save(); } }
+                if (anim) { ImGui::SameLine(); bool snd = cfg.getb("animacao_som", true); if (ui::check("com som", &snd)) { cfg.set("animacao_som", snd ? "1" : "0"); cfg.save(); } }
             }
             ui::subsection(ui::IC_MONITOR, "Imagem");
             if (fid) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Modo fidelidade ativo: imagem original em escala inteira.");
             ImGui::BeginDisabled(fid);
+#ifndef NB_MOBILE   // (a phone is always full screen, with no windows)
             bool fs = cfg.getb("fullscreen", false);
-            if (ImGui::Checkbox("Tela cheia (F11)", &fs)) want_fullscreen_toggle = true;
+            if (ui::check("Tela cheia (F11)", &fs)) want_fullscreen_toggle = true;
             if (!in_studio) {
                 static const char* ft_ids[] = {"sem_bordas", "exclusiva"};
                 static const char* ft_names[] = {"Sem bordas (troca de janela rápida)", "Exclusiva (escolher a resolução)"};
@@ -1445,7 +1503,8 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 }
             }
             bool vsync = cfg.getb("vsync", true);
-            if (ImGui::Checkbox("V-Sync (sincronizar com o monitor)", &vsync)) { cfg.set("vsync", vsync ? "1" : "0"); cfg.save(); notify("V-Sync aplicado"); }
+            if (ui::check("V-Sync (sincronizar com o monitor)", &vsync)) { cfg.set("vsync", vsync ? "1" : "0"); cfg.save(); notify("V-Sync aplicado"); }
+#endif
             static const char* esc_ids[] = {"inteira", "nitida", "ajustar", "esticar"};
             static const char* esc_names[] = {"Inteira (pixels sem distorção)", "Nítida (preenche a tela, pixels definidos)", "Ajustar à tela (mantém proporção)", "Esticar (preenche tudo)"};
             combo_setting(cfg, "Escala", "escala", esc_ids, esc_names, 4, "inteira");
@@ -1453,20 +1512,24 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             combo_setting(cfg, "Filtro", "filtro", FILTER_IDS, FILTER_NAMES, FILTER_COUNT, "nitido");
             static const char* win_ids[] = {"2", "3", "4", "5", "6", "8"};
             static const char* win_names[] = {"320x288 (2x)", "480x432 (3x)", "640x576 (4x)", "800x720 (5x)", "960x864 (6x)", "1280x1152 (8x)"};
+#ifndef NB_MOBILE
             if (combo_setting(cfg, "Tamanho da janela", "janela", win_ids, win_names, 6, "4")) want_fullscreen_toggle = false;
-            if (!in_studio) {
+#else
+            (void)win_ids; (void)win_names;
+#endif
+            if (!in_studio && !ui::stack_labels) {
                 ui::subsection(ui::IC_MONITOR, "Janela");
                 bool ps = cfg.getb("pausar_sem_foco", true);
-                if (ImGui::Checkbox("Pausar quando a janela fica em segundo plano", &ps)) { cfg.set("pausar_sem_foco", ps ? "1" : "0"); cfg.save(); }
+                if (ui::check("Pausar quando a janela fica em segundo plano", &ps)) { cfg.set("pausar_sem_foco", ps ? "1" : "0"); cfg.save(); }
                 bool hm = cfg.getb("esconder_mouse", true);
-                if (ImGui::Checkbox("Esconder o mouse enquanto joga", &hm)) { cfg.set("esconder_mouse", hm ? "1" : "0"); cfg.save(); }
+                if (ui::check("Esconder o mouse enquanto joga", &hm)) { cfg.set("esconder_mouse", hm ? "1" : "0"); cfg.save(); }
                 bool top = cfg.getb("sempre_no_topo", false);
-                if (ImGui::Checkbox("Janela sempre por cima das outras", &top)) { cfg.set("sempre_no_topo", top ? "1" : "0"); cfg.save(); }
+                if (ui::check("Janela sempre por cima das outras", &top)) { cfg.set("sempre_no_topo", top ? "1" : "0"); cfg.save(); }
                 bool bar = cfg.getb("barra_superior", true);
-                if (ImGui::Checkbox("Barra de atalhos ao passar o mouse no topo", &bar)) { cfg.set("barra_superior", bar ? "1" : "0"); cfg.save(); }
+                if (ui::check("Barra de atalhos ao passar o mouse no topo", &bar)) { cfg.set("barra_superior", bar ? "1" : "0"); cfg.save(); }
                 ImGui::TextDisabled("Dois cliques na imagem: tela cheia. A janela lembra o tamanho e a posição.");
             }
-            ui::subsection(ui::IC_IMAGE, "Laterais da tela (janela maior que o jogo)");
+            ui::subsection(ui::IC_IMAGE, ui::stack_labels ? "Sobras da tela ao lado do jogo" : "Laterais da tela (janela maior que o jogo)");
             static const char* side_ids[] = {"desfocado", "bordas", "moldura", "imagem", "preto"};
             static const char* side_names[] = {"Luz ambiente (imagem do jogo desfocada)", "Estender as bordas do jogo", "Moldura de console",
                                                "Imagem de fundo (capa)", "Preto"};
@@ -1498,89 +1561,89 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             if (m.cart.info.sgb_flag == 0x03 && !m.cart.info.cgb_supported) {
                 ui::subsection(ui::IC_MONITOR, "Super Game Boy");
                 bool sg = cfg.getb("sgb", true);
-                if (ImGui::Checkbox("Recursos de Super Game Boy (cores e moldura feitas pelo jogo)", &sg)) { cfg.set("sgb", sg ? "1" : "0"); cfg.save(); reset(); want_resize = true; }
+                if (ui::check("Recursos de Super Game Boy (cores e moldura feitas pelo jogo)", &sg)) { cfg.set("sgb", sg ? "1" : "0"); cfg.save(); reset(); want_resize = true; }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Este jogo foi feito com suporte ao Super Game Boy: ele mesmo define paletas para cada tela e uma moldura.\nMudar esta opção reinicia o jogo.");
                 bool sb = cfg.getb("sgb_borda", true);
-                if (ImGui::Checkbox("Mostrar a moldura do Super Game Boy", &sb)) { cfg.set("sgb_borda", sb ? "1" : "0"); cfg.save(); want_resize = true; }
+                if (ui::check("Mostrar a moldura do Super Game Boy", &sb)) { cfg.set("sgb_borda", sb ? "1" : "0"); cfg.save(); want_resize = true; }
             }
             ui::subsection(ui::IC_STAR, "Efeitos modernos");
             {
                 bool sh = cfg.getb("sombra_sprites", false);
-                if (ImGui::Checkbox("Sombra sob os personagens", &sh)) { cfg.set("sombra_sprites", sh ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Sombra sob os personagens", &sh)) { cfg.set("sombra_sprites", sh ? "1" : "0"); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Personagens e objetos (sprites) projetam uma sombra suave no cenário, dando profundidade.");
                 ImGui::SameLine(0, 30);
                 bool vg = cfg.getb("vinheta", false);
-                if (ImGui::Checkbox("Vinheta", &vg)) { cfg.set("vinheta", vg ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Vinheta", &vg)) { cfg.set("vinheta", vg ? "1" : "0"); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Escurece de leve os cantos da imagem.");
                 int cv = cfg.geti("cores_vivas", 0);
                 ImGui::SetNextItemWidth(std::min(240.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                if (ImGui::SliderInt("Cores vivas", &cv, 0, 100, cv ? "%d%%" : "desligado")) { cfg.seti("cores_vivas", cv); apply_settings(); }
+                if (ImGui::SliderInt(ui::L("Cores vivas"), &cv, 0, 100, cv ? "%d%%" : "desligado")) { cfg.seti("cores_vivas", cv); apply_settings(); }
                 if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
                 int br = cfg.geti("brilho", 0);
                 ImGui::SetNextItemWidth(std::min(240.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                if (ImGui::SliderInt("Brilho das luzes (bloom)", &br, 0, 100, br ? "%d%%" : "desligado")) cfg.seti("brilho", br);
+                if (ImGui::SliderInt(ui::L("Brilho das luzes (bloom)"), &br, 0, 100, br ? "%d%%" : "desligado")) cfg.seti("brilho", br);
                 if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("As partes mais claras da imagem ganham um brilho suave em volta, como em jogos modernos.");
                 ImGui::TextDisabled("Para bordas arredondadas em alta definição, escolha o filtro xBR 4x acima.");
             }
             ui::subsection(ui::IC_STAR, "Melhorias");
             bool ws = cfg.getb("widescreen", false);
-            if (ImGui::Checkbox("Tela widescreen 16:9 (experimental)", &ws)) { cfg.set("widescreen", ws ? "1" : "0"); cfg.save(); apply_settings(); want_resize = true; }
+            if (ui::check("Tela widescreen 16:9 (experimental)", &ws)) { cfg.set("widescreen", ws ? "1" : "0"); cfg.save(); apply_settings(); want_resize = true; }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mostra 48 pixels a mais de cada lado, lidos do mapa de fundo do jogo.\nEm jogos com rolagem, as bordas podem mostrar trechos ainda não carregados.");
             if (ws) {
                 bool adj = cfg.getb("wide_ajustar", true);
-                if (ImGui::Checkbox("Ajustar a largura à janela", &adj)) { cfg.set("wide_ajustar", adj ? "1" : "0"); cfg.save(); }
+                if (ui::check("Ajustar a largura à janela", &adj)) { cfg.set("wide_ajustar", adj ? "1" : "0"); cfg.save(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("A imagem fica mais larga ou mais estreita conforme o formato da janela (de 160 até 256 pixels),\npreenchendo a tela sem faixas laterais. Desligado: sempre 16:9.");
                 static const char* edges[] = {"Mostrar tudo", "Esconder trechos antigos (recomendado)", "Esconder trechos antigos e esmaecer as bordas"};
                 int ev = std::max(0, std::min(2, cfg.geti("bordas_wide", 1)));
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                if (ImGui::Combo("Bordas do widescreen", &ev, edges, 3)) { cfg.seti("bordas_wide", ev); cfg.save(); apply_settings(); }
+                if (ImGui::Combo(ui::L("Bordas do widescreen"), &ev, edges, 3)) { cfg.seti("bordas_wide", ev); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Partes do mapa que o jogo não atualizou junto com a tela visível costumam conter restos de outras telas.\n\"Esconder\" pinta essas colunas com a cor de fundo.");
                 bool uw = cfg.getb("ultrawide", false);
-                if (ImGui::Checkbox("Ultrawide (até 352 pixels: 21:9 e além)", &uw)) { cfg.set("ultrawide", uw ? "1" : "0"); cfg.save(); apply_settings(); want_resize = true; }
+                if (ui::check("Ultrawide (até 352 pixels: 21:9 e além)", &uw)) { cfg.set("ultrawide", uw ? "1" : "0"); cfg.save(); apply_settings(); want_resize = true; }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Passa dos 256 pixels que o mapa do jogo guarda. O que fica além disso vem da memória do cenário\n(lugares por onde você já passou); o que ainda não é conhecido se desfaz no fundo escolhido.\nNeste modo o pacote HD e a sombra dos personagens ficam desligados.");
                 static const char* row_names[] = {"Desligada", "16 linhas acima e abaixo", "32 linhas acima e abaixo"};
                 int rv = cfg.geti("linhas_extras", 0) >= 32 ? 2 : cfg.geti("linhas_extras", 0) >= 16 ? 1 : 0;
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                if (ImGui::Combo("Expansão vertical", &rv, row_names, 3)) { cfg.seti("linhas_extras", rv * 16); cfg.save(); apply_settings(); want_resize = true; }
+                if (ImGui::Combo(ui::L("Expansão vertical"), &rv, row_names, 3)) { cfg.seti("linhas_extras", rv * 16); cfg.save(); apply_settings(); want_resize = true; }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mostra mais cenário acima e abaixo da tela original (campo de visão maior).\nO lado que tem barra de status fica fechado, e em menus a imagem volta ao tamanho original.");
                 {
                     bool v = cfg.getb("cenario_frente", true);
-                    if (ImGui::Checkbox("Cenário à frente (o jogo olha adiante por você)", &v)) { cfg.set("cenario_frente", v ? "1" : "0"); cfg.save(); scout.reset(); }
+                    if (ui::check("Cenário à frente (o jogo olha adiante por você)", &v)) { cfg.set("cenario_frente", v ? "1" : "0"); cfg.save(); scout.reset(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Uma cópia invisível do jogo roda um pouco adiante, andando na direção em que a tela está rolando,\ne o cenário que ela vê já aparece nas laterais antes de você chegar. Nada muda no seu jogo.\nUsa mais processador; desligue em computadores fracos.");
                     v = cfg.getb("sprites_extras", true);
-                    if (ImGui::Checkbox("Personagens e objetos fora da tela original", &v)) { cfg.set("sprites_extras", v ? "1" : "0"); cfg.save(); apply_settings(); }
+                    if (ui::check("Personagens e objetos fora da tela original", &v)) { cfg.set("sprites_extras", v ? "1" : "0"); cfg.save(); apply_settings(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Inimigos e itens que saíram da tela original andando (ou porque a tela rolou) continuam sendo\ndesenhados nas áreas extras. Sprites que o jogo esconde com um salto de posição ficam escondidos.");
                     v = cfg.getb("cenario_animado", true);
-                    if (ImGui::Checkbox("Cenário lembrado continua animado (água, tochas...)", &v)) { cfg.set("cenario_animado", v ? "1" : "0"); cfg.save(); apply_settings(); }
+                    if (ui::check("Cenário lembrado continua animado (água, tochas...)", &v)) { cfg.set("cenario_animado", v ? "1" : "0"); cfg.save(); apply_settings(); }
                     v = cfg.getb("cenario_salvo", true);
-                    if (ImGui::Checkbox("Guardar o cenário visto junto do save", &v)) { cfg.set("cenario_salvo", v ? "1" : "0"); cfg.save(); }
+                    if (ui::check("Guardar o cenário visto junto do save", &v)) { cfg.set("cenario_salvo", v ? "1" : "0"); cfg.save(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Os lugares por onde você passou ficam gravados na pasta de saves. Ao abrir o jogo de novo,\nas laterais já aparecem preenchidas nesses lugares.");
                 }
                 bool mem = cfg.getb("memoria_cenario", true);
-                if (ImGui::Checkbox("Memória do cenário", &mem)) { cfg.set("memoria_cenario", mem ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Memória do cenário", &mem)) { cfg.set("memoria_cenario", mem ? "1" : "0"); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("O que já passou pela tela é lembrado e aparece de novo nas laterais quando o jogo\nnão tem mais aquela parte do mapa (comum ao rolar a tela). As cores acompanham fades e paletas.");
                 bool hudw = cfg.getb("hud_largo", true);
-                if (ImGui::Checkbox("Estender barras de status (HUD) na largura toda", &hudw)) { cfg.set("hud_largo", hudw ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Estender barras de status (HUD) na largura toda", &hudw)) { cfg.set("hud_largo", hudw ? "1" : "0"); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Barras de vida/pontos (na janela ou com rolagem própria) continuam até as bordas,\nem vez de mostrar pedaços do cenário ao lado.");
                 bool soft = cfg.getb("wide_suave", true);
-                if (ImGui::Checkbox("Esconder suavemente o que o jogo ainda não desenhou", &soft)) { cfg.set("wide_suave", soft ? "1" : "0"); cfg.save(); frame_ready = true; }
+                if (ui::check("Esconder suavemente o que o jogo ainda não desenhou", &soft)) { cfg.set("wide_suave", soft ? "1" : "0"); cfg.save(); frame_ready = true; }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ao andar, o lado para onde você vai ainda não foi desenhado pelo jogo. Em vez de uma faixa lisa,\nessa parte se desfaz suavemente no fundo escolhido (desfocado, imagem...).");
                 bool places = cfg.getb("wide_lugares", true);
-                if (ImGui::Checkbox("Lembrar lugares já visitados", &places)) { cfg.set("wide_lugares", places ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Lembrar lugares já visitados", &places)) { cfg.set("wide_lugares", places ? "1" : "0"); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ao voltar para um lugar (sair de uma casa, fechar um menu), as laterais mostram de novo\no cenário que você já tinha visto ali.");
                 bool smart = cfg.getb("wide_inteligente", true);
-                if (ImGui::Checkbox("Widescreen inteligente", &smart)) { cfg.set("wide_inteligente", smart ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Widescreen inteligente", &smart)) { cfg.set("wide_inteligente", smart ? "1" : "0"); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Em menus, telas de pausa e cenas em que as laterais só teriam restos de outras telas,\na imagem volta suavemente para a largura original e se abre de novo quando o jogo continua.");
                 bool park = cfg.getb("sprites_estacionados", false);
-                if (ImGui::Checkbox("Mostrar sprites guardados fora da tela", &park)) { cfg.set("sprites_estacionados", park ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Mostrar sprites guardados fora da tela", &park)) { cfg.set("sprites_estacionados", park ? "1" : "0"); cfg.save(); apply_settings(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Muitos jogos escondem sprites colocando-os na coluna 0 ou depois da 168. Normalmente\neles ficam escondidos; ligue só se algum objeto de verdade sumir nas bordas.");
             }
             bool nsl = cfg.getb("sem_limite_sprites", false);
-            if (ImGui::Checkbox("Sem limite de sprites (menos piscadas)", &nsl)) { cfg.set("sem_limite_sprites", nsl ? "1" : "0"); cfg.save(); apply_settings(); }
+            if (ui::check("Sem limite de sprites (menos piscadas)", &nsl)) { cfg.set("sem_limite_sprites", nsl ? "1" : "0"); cfg.save(); apply_settings(); }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("O Game Boy só desenha 10 sprites por linha; acima disso eles somem ou piscam.\nEsta opção desenha todos.");
             bool gh = cfg.getb("rastro_lcd", false);
-            if (ImGui::Checkbox("Rastro do LCD original (ghosting)", &gh)) { cfg.set("rastro_lcd", gh ? "1" : "0"); cfg.save(); }
+            if (ui::check("Rastro do LCD original (ghosting)", &gh)) { cfg.set("rastro_lcd", gh ? "1" : "0"); cfg.save(); }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Imita a tela lenta do Game Boy: objetos que piscam ficam semitransparentes, como no aparelho.");
             if (!m.cgb) {
                 std::vector<const char*> ids, names;
@@ -1590,7 +1653,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 if (combo_setting(cfg, "Paleta de cores", "paleta", ids.data(), names.data(), (int)ids.size(), "classico")) apply_settings();
             } else {
                 bool cc = cfg.getb("correcao_cor", true);
-                if (ImGui::Checkbox("Correção de cor do LCD do GBC", &cc)) { cfg.set("correcao_cor", cc ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Correção de cor do LCD do GBC", &cc)) { cfg.set("correcao_cor", cc ? "1" : "0"); cfg.save(); apply_settings(); }
             }
             ui::subsection(ui::IC_IMAGE, "Gráficos em alta definição");
             std::vector<std::string> opts = {"(nenhum)"};
@@ -1607,19 +1670,19 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             if (!hd_error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", hd_error.c_str());
             ImGui::TextDisabled("%s", natsep("Coloque pacotes em assets/hd/<nome>/ (crie-os no NativeBoy Studio > Modificar jogo).").c_str());
             bool sf = cfg.getb("mostrar_fps", false);
-            if (ImGui::Checkbox("Mostrar FPS", &sf)) { cfg.set("mostrar_fps", sf ? "1" : "0"); cfg.save(); }
+            if (ui::check("Mostrar FPS", &sf)) { cfg.set("mostrar_fps", sf ? "1" : "0"); cfg.save(); }
             ImGui::EndDisabled();
             
         }
         if (tab("Áudio", 2)) {
             int vol = cfg.geti("volume", 80);
-            if (ImGui::SliderInt("Volume", &vol, 0, 100, "%d%%")) { cfg.seti("volume", vol); m.apu->set_volume(vol / 100.0f); }
+            if (ImGui::SliderInt(ui::L("Volume"), &vol, 0, 100, "%d%%")) { cfg.seti("volume", vol); m.apu->set_volume(vol / 100.0f); }
             if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
             ImGui::BeginDisabled(fid);
             static const char* ch[4] = {"Canal 1 (pulso com sweep)", "Canal 2 (pulso)", "Canal 3 (onda)", "Canal 4 (ruído)"};
             for (int i = 0; i < 4; i++) {
                 bool on = !cfg.getb("mudo" + std::to_string(i + 1), false);
-                if (ImGui::Checkbox(ch[i], &on)) { cfg.set("mudo" + std::to_string(i + 1), on ? "0" : "1"); cfg.save(); apply_settings(); }
+                if (ui::check(ch[i], &on)) { cfg.set("mudo" + std::to_string(i + 1), on ? "0" : "1"); cfg.save(); apply_settings(); }
             }
             ImGui::EndDisabled();
             ImGui::Text("Saída: %d Hz, estéreo%s", m.apu->sample_rate, audio ? "" : " (nenhum dispositivo de áudio encontrado)");
@@ -1627,7 +1690,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             if (music.empty()) ImGui::TextDisabled("Este jogo não tem trilha remasterizada (o criador pode adicionar no NativeBoy Studio).");
             else {
                 bool tn = cfg.getb("trilha_nova", true);
-                if (ImGui::Checkbox("Tocar a trilha remasterizada no lugar das músicas originais", &tn)) { cfg.set("trilha_nova", tn ? "1" : "0"); cfg.save(); apply_settings(); }
+                if (ui::check("Tocar a trilha remasterizada no lugar das músicas originais", &tn)) { cfg.set("trilha_nova", tn ? "1" : "0"); cfg.save(); apply_settings(); }
                 ImGui::TextDisabled("%zu música(s) substituída(s). Tocando agora: %s", music.files.size(),
                                     music_active ? music.files[music_last].c_str() : "música original");
                 if (!music_out.error.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", music_out.error.c_str());
@@ -1655,37 +1718,57 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 static const char* tq_names[] = {"Automático (aparecem ao tocar na tela)", "Sempre visíveis", "Nunca"};
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
                 combo_setting(cfg, "Botões na tela", "controles_toque", tq_ids, tq_names, 3, "auto");
-                int ts = cfg.geti("toque_tamanho", 100), to = cfg.geti("toque_opacidade", 55);
+                static const char* te_ids[] = {"aparelho", "contorno"};
+                static const char* te_names[] = {"Teclas do aparelho (com relevo)", "Só o contorno (mais discreto)"};
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                if (ImGui::SliderInt("Tamanho dos botões", &ts, 60, 150, "%d%%")) cfg.seti("toque_tamanho", ts);
+                combo_setting(cfg, "Estilo dos botões", "toque_estilo", te_ids, te_names, 2, "aparelho");
+                if (ui::icon_button(ui::IC_MOVE, "Ajustar posição e tamanho dos botões")) touch_edit_begin();
+                if (cfg.get("toque_pos_p", "") != "" || cfg.get("toque_pos_l", "") != "") {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Voltar ao padrão")) { cfg.set("toque_pos_p", ""); cfg.set("toque_pos_l", ""); cfg.save(); }
+                }
+                int ts = cfg.geti("toque_tamanho", 100), to = cfg.geti("toque_opacidade", 60);
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                if (ImGui::SliderInt("Transparência", &to, 15, 100, "%d%%")) cfg.seti("toque_opacidade", to);
+                if (ImGui::SliderInt(ui::L("Tamanho dos botões"), &ts, 60, 150, "%d%%")) cfg.seti("toque_tamanho", ts);
+                ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
+                if (ImGui::SliderInt(ui::L("Transparência"), &to, 15, 100, "%d%%")) cfg.seti("toque_opacidade", to);
                 bool vib = cfg.getb("vibrar_toque", true);
-                if (ImGui::Checkbox("Vibrar ao apertar", &vib)) { cfg.set("vibrar_toque", vib ? "1" : "0"); cfg.save(); }
-                ImGui::TextDisabled("Dá para apertar vários botões ao mesmo tempo e deslizar o dedo pelo direcional.\n\"<<\" segurado volta no tempo; \">>\" acelera; \"≡\" abre este menu.");
+                if (ui::check("Vibrar ao apertar", &vib)) { cfg.set("vibrar_toque", vib ? "1" : "0"); cfg.save(); }
+                ImGui::TextDisabled("Dá para apertar vários botões ao mesmo tempo e deslizar o dedo pelo direcional.\nOs botões redondos no alto: segurar o da esquerda volta no tempo, o do meio acelera e o da direita abre este menu.");
             }
             {
                 static const char* ra_names[] = {"Desligado (como o aparelho)", "1 quadro (recomendado)", "2 quadros (mínimo atraso)"};
                 int ra = std::max(0, std::min(2, cfg.geti("run_ahead", 1)));
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                if (ImGui::Combo("Menos atraso nos controles", &ra, ra_names, 3)) { cfg.seti("run_ahead", ra); cfg.save(); }
+                if (ImGui::Combo(ui::L("Menos atraso nos controles"), &ra, ra_names, 3)) { cfg.seti("run_ahead", ra); cfg.save(); }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run-ahead: o jogo calcula o próximo quadro antes de mostrar a imagem, então o que você aperta\naparece 1 ou 2 quadros mais cedo do que no aparelho original. O jogo em si não muda.\nUsa mais processador; desligue se o jogo ficar lento.");
                 ImGui::Separator();
             }
-            ImGui::Text("Clique em um botão e pressione a nova tecla / botão do controle (Esc cancela).");
-            if (ImGui::BeginTable("map", 3, ImGuiTableFlags_BordersInnerH)) {
-                ImGui::TableSetupColumn("Botão do Game Boy"); ImGui::TableSetupColumn("Teclado"); ImGui::TableSetupColumn("Controle");
+            const bool phone = ui::stack_labels;      // (phones: only the controller column)
+            if (phone) {
+                ui::subsection(ui::IC_PAD, "Controle (Bluetooth ou USB)");
+                ImGui::TextDisabled("Com um controle conectado, os botões de toque somem enquanto você joga com ele. Para trocar um botão: toque nele abaixo e aperte o botão do controle.");
+                if (!pads.empty()) for (auto* c : pads) { const char* nm = SDL_GameControllerName(c); ImGui::TextColored(ImVec4(0.4f, 0.85f, 0.5f, 1), "Conectado: %s", nm ? nm : "controle"); }
+                else ImGui::TextDisabled("Nenhum controle conectado agora.");
+            } else ImGui::Text("Clique em um botão e pressione a nova tecla / botão do controle (Esc cancela).");
+            if (ImGui::BeginTable("map", phone ? 2 : 3, ImGuiTableFlags_BordersInnerH)) {
+                ImGui::TableSetupColumn("Botão do Game Boy");
+                if (!phone) ImGui::TableSetupColumn("Teclado");
+                ImGui::TableSetupColumn("Controle");
                 ImGui::TableHeadersRow();
+                const float bw = phone ? -FLT_MIN : 200.f;
                 for (int i = 0; i < NBTN; i++) {
                     ImGui::PushID(i);
                     ImGui::TableNextRow();
-                    ImGui::TableNextColumn(); ImGui::Text("%s", BTN_NAMES[i]);
+                    ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::Text("%s", BTN_NAMES[i]);
+                    if (!phone) {
+                        ImGui::TableNextColumn();
+                        std::string kl = remap_index == i ? "...pressione uma tecla..." : ui::key_name(keys[i]);
+                        if (ImGui::Button((kl + "##k").c_str(), ImVec2(bw, 0))) remap_index = i;
+                    }
                     ImGui::TableNextColumn();
-                    std::string kl = remap_index == i ? "...pressione uma tecla..." : ui::key_name(keys[i]);
-                    if (ImGui::Button((kl + "##k").c_str(), ImVec2(200, 0))) remap_index = i;
-                    ImGui::TableNextColumn();
-                    std::string pl = remap_index == NBTN + i ? "...pressione um botão..." : SDL_GameControllerGetStringForButton(padb[i]);
-                    if (ImGui::Button((pl + "##p").c_str(), ImVec2(200, 0))) remap_index = NBTN + i;
+                    std::string pl = remap_index == NBTN + i ? "...aperte no controle..." : SDL_GameControllerGetStringForButton(padb[i]);
+                    if (ImGui::Button((pl + "##p").c_str(), ImVec2(bw, 0))) remap_index = NBTN + i;
                     ImGui::PopID();
                 }
                 ImGui::EndTable();
@@ -1696,11 +1779,11 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             }
             int thz = cfg.geti("turbo_hz", 15);
             ImGui::SetNextItemWidth(std::min(220.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-            if (ImGui::SliderInt("Velocidade do turbo", &thz, 5, 30, "%d toques/s")) cfg.seti("turbo_hz", thz);
+            if (ImGui::SliderInt(ui::L("Velocidade do turbo"), &thz, 5, 30, "%d toques/s")) cfg.seti("turbo_hz", thz);
             if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
             ui::subsection(ui::IC_REWIND, "Voltar no tempo e acelerar");
             bool rw = cfg.getb("rebobinar", true);
-            if (ImGui::Checkbox("Permitir voltar no tempo", &rw)) { cfg.set("rebobinar", rw ? "1" : "0"); cfg.save(); rewind_clear(); }
+            if (ui::check("Permitir voltar no tempo", &rw)) { cfg.set("rebobinar", rw ? "1" : "0"); cfg.save(); rewind_clear(); }
             ImGui::SameLine(); ImGui::TextDisabled("(segure Backspace ou o gatilho esquerdo LT/L2)");
             {
                 static const char* ids[] = {"30", "60", "120", "300"};
@@ -1709,13 +1792,13 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 ImGui::SetNextItemWidth(std::min(260.f * uis, ImGui::GetContentRegionAvail().x * 0.6f));
                 if (combo_setting(cfg, "Quanto tempo guardar", "segundos_rebobinar", ids, names, 4, "60")) rewind_clear();
                 bool rs = cfg.getb("rebobinar_som", true);
-                if (ImGui::Checkbox("Som ao contrário enquanto volta", &rs)) { cfg.set("rebobinar_som", rs ? "1" : "0"); cfg.save(); }
+                if (ui::check("Som ao contrário enquanto volta", &rs)) { cfg.set("rebobinar_som", rs ? "1" : "0"); cfg.save(); }
                 ImGui::TextDisabled("Segurando mais tempo, volta mais rápido (2x, 4x, 8x). No menu, aba Jogo, há a linha do tempo com imagens.");
                 ImGui::EndDisabled();
             }
             int sp = cfg.geti("velocidade_rapida", 4);
             ImGui::SetNextItemWidth(std::min(220.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-            if (ImGui::SliderInt("Velocidade acelerada", &sp, 2, 10, "%dx")) cfg.seti("velocidade_rapida", sp);
+            if (ImGui::SliderInt(ui::L("Velocidade acelerada"), &sp, 2, 10, "%dx")) cfg.seti("velocidade_rapida", sp);
             if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
             ImGui::SameLine(); ImGui::TextDisabled("(segure Tab ou o gatilho direito RT/R2)");
             ui::subsection(ui::IC_PAD, "Menu pelo controle");
@@ -1739,7 +1822,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
                 static const char* tnames[] = {"Automático (pelo tipo do jogo)", "GB clássico (cinza e tela verde)", "GB Color (carcaça colorida)"};
                 int ti = 0; for (int k = 0; k < 3; k++) if (cfg.get("tema_menu", "auto") == tids[k]) ti = k;
                 ImGui::SetNextItemWidth(std::min(320.f * uis, ImGui::GetContentRegionAvail().x * 0.7f));
-                if (ImGui::Combo("Aparência dos menus", &ti, tnames, 3)) { cfg.set("tema_menu", tids[ti]); cfg.save(); apply_menu_theme(); }
+                if (ImGui::Combo(ui::L("Aparência dos menus"), &ti, tnames, 3)) { cfg.set("tema_menu", tids[ti]); cfg.save(); apply_menu_theme(); }
                 const bool colour = ui::theme_gbc;
                 if (colour) {
                     int ns = 0; const ui::Shell* sh = ui::shells(&ns);
@@ -1760,17 +1843,17 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             }
             if (!in_studio) {
                 bool so = cfg.getb("sons_menu", true);
-                if (ImGui::Checkbox("Sons dos menus", &so)) { cfg.set("sons_menu", so ? "1" : "0"); cfg.save(); ui::sfx_enable(so); if (so) ui::sfx(ui::SFX_OK); }
+                if (ui::check("Sons dos menus", &so)) { cfg.set("sons_menu", so ? "1" : "0"); cfg.save(); ui::sfx_enable(so); if (so) ui::sfx(ui::SFX_OK); }
             }
             int ui = cfg.geti("escala_interface", 100);
             ImGui::SetNextItemWidth(std::min(220.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-            if (ImGui::SliderInt("Tamanho do menu", &ui, 100, NB_UI_MAX, "%d%%")) cfg.seti("escala_interface", ui);
+            if (ImGui::SliderInt(ui::L("Tamanho do menu"), &ui, 100, NB_UI_MAX, "%d%%")) cfg.seti("escala_interface", ui);
             if (ImGui::IsItemDeactivatedAfterEdit()) cfg.save();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Aumenta o texto deste menu (bom para jogar na TV).");
             bool ab = cfg.getb("abertura", true);
-            if (ImGui::Checkbox("Mostrar a tela de abertura ao iniciar", &ab)) { cfg.set("abertura", ab ? "1" : "0"); cfg.save(); }
+            if (ui::check("Mostrar a tela de abertura ao iniciar", &ab)) { cfg.set("abertura", ab ? "1" : "0"); cfg.save(); }
             bool ct = cfg.getb("continuar", true);
-            if (ImGui::Checkbox("Perguntar se quer continuar de onde parou", &ct)) { cfg.set("continuar", ct ? "1" : "0"); cfg.save(); }
+            if (ui::check("Perguntar se quer continuar de onde parou", &ct)) { cfg.set("continuar", ct ? "1" : "0"); cfg.save(); }
             
         }
         if (tab("Mods", 6)) {
@@ -1781,7 +1864,7 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             bool changed = false;
             for (auto& mi : mods) {
                 ImGui::PushID(mi.id.c_str());
-                if (ImGui::Checkbox(mi.name.c_str(), &mi.enabled)) changed = true;
+                if (ui::check(mi.name.c_str(), &mi.enabled)) changed = true;
                 if (!mi.desc.empty()) { ImGui::SameLine(); ImGui::TextDisabled("- %s", mi.desc.c_str()); }
                 ImGui::PopID();
             }
@@ -1838,10 +1921,154 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
         if (tab("Capturas", 9)) { draw_gallery_tab();  }
     }
     ImGui::PopItemWidth();
-    ImGui::EndChild();
-    ImGui::EndGroup();
+}
+
+// ------------------------------------------------------------------ the menu on phones
+// A bar on top (back arrow, section name, the game), tabs with icons at the bottom within reach of the
+// thumbs, the section in between scrolling with the finger. Labels go above the widgets so nothing is cut.
+void GamePlayer::draw_menu_phone(const SDL_Rect& area, float uis) {
+    static const char* names[10] = {"Jogo", "Imagem", "Som", "Controles", "Trapaças", "Acessibilidade", "Mods", "Sobre", "Conquistas", "Capturas"};
+    static const char* about[10] = {"", "", "", "", "Códigos e procura de valores", "Tamanho do menu, cores e sons do menu", "Mudanças feitas no jogo",
+                                    "Versão e quanto do jogo roda nativo", "Desafios do jogo", "Fotos e vídeos que você tirou"};
+    static const ui::Icon icons[10] = {ui::IC_PLAY, ui::IC_MONITOR, ui::IC_SPEAKER, ui::IC_PAD, ui::IC_KEY, ui::IC_EYE, ui::IC_PUZZLE, ui::IC_INFO, ui::IC_STAR, ui::IC_CAMERA};
+    static const int more_order[6] = {8, 9, 4, 5, 6, 7};
+    if (want_tab >= 0 && want_tab < 10) { menu_tab = want_tab; phone_more = false; }
     want_tab = -1;
+    const ui::Pal& P = ui::pal();
+    const float appear = ui::ease_out((float)((ui::now() - menu_t0) / 0.18));
+    ImGui::PushFont(nullptr, ui::base_size * uis);
+    const float fh = ImGui::GetFontSize();
+    const float W = (float)area.w, H = (float)area.h;
+    const ImVec2 o((float)area.x, (float)area.y + (1 - appear) * fh * 2);    // slides up a little when it opens
+    ImGui::SetNextWindowPos(ImVec2((float)area.x, (float)area.y));
+    ImGui::SetNextWindowSize(ImVec2(W, H));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.25f + 0.75f * appear);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImVec4 bgc = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg); bgc.w = 1;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, bgc);
+    ImGui::Begin("##pausa_celular", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 bar_bg = ImGui::GetColorU32(ImGuiCol_MenuBarBg), line = ImGui::GetColorU32(ImGuiCol_Border);
+    const ImU32 txt = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled), acc = ui::accent(3);
+    const bool sub = !phone_more && menu_tab >= 4;            // a section from the "Mais" list
+
+    // ---- top bar
+    const float bar = fh * 2.9f;
+    dl->AddRectFilled(o, ImVec2(o.x + W, o.y + bar), bar_bg);
+    ui::stripe(dl, o.x, o.x + W, o.y + bar - (ui::theme_gb ? 3.f : 4.f), ui::theme_gb ? 3.f : 4.f);
+    {
+        const float bs = fh * 2.1f;
+        ImGui::SetCursorScreenPos(ImVec2(o.x + fh * 0.45f, o.y + (bar - bs) / 2 - 2));
+        if (ImGui::InvisibleButton("voltar", ImVec2(bs, bs))) { if (sub) phone_more = true; else menu_open = false; }
+        const ImVec2 c(o.x + fh * 0.45f + bs / 2, o.y + bar / 2 - 2);
+        if (ImGui::IsItemActive() || ImGui::IsItemHovered()) dl->AddCircleFilled(c, bs / 2, ImGui::GetColorU32(ImGuiCol_ButtonHovered), 32);
+        const float is = ui::icon_size(fh * 1.6f);
+        ui::draw_icon(dl, ImVec2(c.x - is / 2, c.y - is / 2), ui::IC_BACK, is, 0, acc);
+        // the section's name in pixel letters
+        const char* title = phone_more ? "Mais opções" : names[menu_tab];
+        const float fs = std::max(8.f, std::round(fh * 1.05f / 8.f) * 8.f);
+        const float tx = o.x + fh * 0.45f + bs + fh * 0.5f;
+        dl->AddText(ui::font_pixel, fs, ImVec2(tx, c.y - fs / 2), txt, title);
+        // the game (power light + name), on the right when there is room
+        const float tw = ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, title).x;
+        const float room = o.x + W - fh * 0.8f - (tx + tw + fh * 1.5f);
+        std::string nm = game_name;
+        while (nm.size() > 3 && ImGui::CalcTextSize(nm.c_str()).x > room - fh) nm = nm.substr(0, nm.size() - 4) + "...";
+        if (room > fh * 4) {
+            const float nw = ImGui::CalcTextSize(nm.c_str()).x;
+            const float nx = o.x + W - fh * 0.8f - nw;
+            dl->AddText(ImVec2(nx, c.y - fh / 2), dim, nm.c_str());
+            ui::led(dl, ImVec2(nx - fh * 0.6f, c.y), fh * 0.22f, true);
+        }
+    }
+    // ---- tabs at the bottom
+    const float nav = fh * 3.6f, ny = o.y + H - nav;
+    dl->AddRectFilled(ImVec2(o.x, ny), ImVec2(o.x + W, o.y + H + fh * 3), bar_bg);
+    dl->AddLine(ImVec2(o.x, ny), ImVec2(o.x + W, ny), line, 1.f);
+    {
+        static const int tabs[5] = {0, 1, 2, 3, -1};
+        const float tw = W / 5;
+        for (int k = 0; k < 5; k++) {
+            const int t = tabs[k];
+            const bool sel = t >= 0 ? (!phone_more && menu_tab == t) : (phone_more || sub);
+            const float x0 = o.x + tw * k;
+            ImGui::SetCursorScreenPos(ImVec2(x0, ny));
+            ImGui::PushID(k);
+            if (ImGui::InvisibleButton("aba", ImVec2(tw, nav))) {
+                if (t >= 0) { menu_tab = t; phone_more = false; } else phone_more = true;
+                ui::sfx(ui::SFX_MOVE);
+            }
+            const bool down = ImGui::IsItemActive();
+            ImGui::PopID();
+            const float is = ui::icon_size(fh * 1.7f), cx = x0 + tw / 2, iy = ny + nav * 0.12f;
+            if (sel || down) dl->AddRectFilled(ImVec2(cx - is * 1.1f, iy - is * 0.18f), ImVec2(cx + is * 1.1f, iy + is * 1.18f), (acc & 0x00FFFFFF) | (sel ? 0x55000000 : 0x30000000), is * 0.7f);
+            ui::draw_icon(dl, ImVec2(cx - is / 2, iy), t >= 0 ? icons[t] : ui::IC_MORE, is, 0, sel ? acc : 0);
+            const char* lb = t >= 0 ? names[t] : "Mais";
+            const float ls = fh * 0.78f;
+            const ImVec2 lsz = ImGui::GetFont()->CalcTextSizeA(ls, FLT_MAX, 0, lb);
+            dl->AddText(ImGui::GetFont(), ls, ImVec2(cx - lsz.x / 2, iy + is + fh * 0.3f), sel ? txt : dim, lb);
+        }
+    }
+    // ---- the section
+    const float pad = fh * 0.9f;
+    ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + bar));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, fh * 0.7f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(fh * 0.6f, fh * 0.45f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(fh * 0.5f, fh * 0.55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::theme_gb ? fh * 0.2f : fh * 0.45f);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, fh * 1.3f);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, fh * 0.4f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, fh * 0.3f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
+    {   // lying down: the section in a column of comfortable width in the middle
+        const float cw = std::min(W, fh * 44.f);
+        ImGui::SetCursorScreenPos(ImVec2(o.x + (W - cw) / 2, o.y + bar));
+        ImGui::BeginChild("conteudo_celular", ImVec2(cw, ny - (o.y + bar)), ImGuiChildFlags_AlwaysUseWindowPadding);
+    }
+    touch_scroll();
+    ui::stack_labels = true;
+    ImGui::PushTextWrapPos(0.0f);
+    if (phone_more) {
+        // the other sections as big rows, and the switches that do not fit in a tab
+        const float rh = fh * 3.4f, rw = ImGui::GetContentRegionAvail().x;
+        for (int k = 0; k < 6; k++) {
+            const int i = more_order[k];
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("linha", ImVec2(rw, rh))) { menu_tab = i; phone_more = false; ui::sfx(ui::SFX_OK); }
+            const bool hot = ImGui::IsItemActive();
+            ImGui::PopID();
+            dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh - fh * 0.35f), hot ? ImGui::GetColorU32(ImGuiCol_ButtonActive) : P.card, fh * 0.6f);
+            const float is = ui::icon_size(fh * 1.7f);
+            const float bx = p.x + fh * 0.7f, by = p.y + (rh - fh * 0.35f - is) / 2;
+            dl->AddRectFilled(ImVec2(bx - fh * 0.3f, by - fh * 0.3f), ImVec2(bx + is + fh * 0.3f, by + is + fh * 0.3f), (ui::accent(k) & 0x00FFFFFF) | 0x40000000, fh * 0.4f);
+            ui::draw_icon(dl, ImVec2(bx, by), icons[i], is, 0, ui::accent(k));
+            const float tx = bx + is + fh * 1.0f;
+            dl->AddText(ImVec2(tx, p.y + rh * 0.2f), P.card_text, names[i]);
+            dl->AddText(ImGui::GetFont(), fh * 0.8f, ImVec2(tx, p.y + rh * 0.2f + fh * 1.25f), P.card_dim, about[i]);
+            dl->AddText(ui::font_pixel, std::max(8.f, std::round(fh / 8.f) * 8.f), ImVec2(p.x + rw - fh * 1.6f, p.y + (rh - fh * 0.35f) / 2 - fh / 2), P.card_dim, ">");
+        }
+        ui::subsection(ui::IC_GEAR, "Geral");
+        bool fid = fidelity();
+        if (ui::check("Fidelidade ao original (desliga todas as melhorias)", &fid)) { cfg.set("fidelity", fid ? "1" : "0"); cfg.save(); reset(); want_resize = true; }
+        if (emulation) ui::badge("MODO EMULAÇÃO", IM_COL32(170, 110, 20, 255));
+        else ui::badge("CÓDIGO NATIVO", IM_COL32(30, 130, 90, 255));
+        ImGui::Spacing();
+        if (ui::icon_button(ui::IC_POWER, "Sair do jogo", ImVec2(-FLT_MIN, ImGui::GetFrameHeight() * 1.3f))) want_quit = true;
+    } else {
+        draw_menu_content(uis, fidelity());
+    }
+    ImGui::PopTextWrapPos();
+    ui::stack_labels = false;
+    ImGui::Dummy(ImVec2(1, fh));
+    ImGui::EndChild();
+    ImGui::PopStyleVar(8);
     ImGui::End();
-    ImGui::PopFont();
     ImGui::PopStyleVar();
+    ImGui::PopFont();
 }
