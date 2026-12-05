@@ -886,7 +886,7 @@ static std::vector<uint32_t> compose_icon(const std::vector<uint32_t>& src, int 
     const float px0 = bx + pad + (iw - pw) / 2, py0 = by + pad + (ih - ph) / 2;
     for (int y = std::max(0, (int)py0); y < std::min(S, (int)(py0 + ph)); y++)
         for (int x = std::max(0, (int)px0); x < std::min(S, (int)(px0 + pw)); x++) {
-            const int sx = std::min(sw - 1, (int)((x - px0) / sc)), sy = std::min(sh - 1, (int)((y - py0) / sc));
+            const int sx = std::max(0, std::min(sw - 1, (int)((x + 0.5f - px0) / sc))), sy = std::max(0, std::min(sh - 1, (int)((y + 0.5f - py0) / sc)));
             uint32_t c = src[(size_t)sy * sw + sx];
             if ((c >> 24) == 0) c = 0xFFE0E8D0u;          // (transparent parts: the LCD's light green)
             blend(x, y, c | 0xFF000000u);

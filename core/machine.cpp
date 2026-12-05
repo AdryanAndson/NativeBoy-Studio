@@ -1351,7 +1351,7 @@ bool Machine::load_state(const std::vector<u8>& s, bool keep_scene) {
     get(p, cart.bank_lo); get(p, cart.bank_hi);
     memcpy(cart.rtc, p, 5); p += 5; memcpy(cart.rtc_latched, p, 5); p += 5;
     u32 rs; get(p, rs);
-    if (rs == cart.ram.size()) memcpy(cart.ram.data(), p, rs);
+    if (rs && rs == cart.ram.size()) memcpy(cart.ram.data(), p, rs);
     p += rs;
     p = apu->load(p);
     if (sgb && (size_t)(p - s.data()) + 4 + sizeof(Sgb) <= s.size() && memcmp(p, "SGB1", 4) == 0) memcpy((void*)sgb, p + 4, sizeof(Sgb));
