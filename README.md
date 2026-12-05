@@ -47,6 +47,16 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.20 (jogar no navegador):
+- Versão web do jogo convertido: o jogo roda direto no navegador (Chrome, Edge, Firefox), sem instalar nada, para compartilhar por link, no itch.io ou no GitHub Pages.
+- No Studio, em Converter > Exportar > "Navegador (versão web)":
+  - "Gerar versão web no GitHub": o GitHub compila o jogo para o navegador (WebAssembly) e o Studio baixa a página pronta e um .zip para enviar ao itch.io. Usa a mesma chave do GitHub da versão Android.
+  - "Testar no navegador": abre a página baixada no seu navegador, servida pelo próprio Studio (só no seu computador).
+  - "Só criar o projeto web": cria a pasta do projeto (em "Meus Jogos/Web") para compilar por conta própria.
+- Página do jogo no visual do NativeBoy: tela de carregamento em LCD, dicas de teclas (setas, X = A, Z = B, Enter = Start, Shift = Select, Esc = menu) e botão de tela cheia. Os jogos salvos e o "continuar de onde parou" ficam guardados no próprio navegador.
+- Para publicar no itch.io: crie um projeto do tipo HTML, envie o .zip e marque "This file will be played in the browser". Publique só jogos que você tem direito de distribuir.
+- Teste automático no navegador (GitHub): a cada mudança, um Chromium abre a versão web de uma ROM de teste, aperta os botões e confere a imagem.
+
 Correções da versão 1.19.1 (gerar APK):
 - Windows: "Gerar APK no GitHub" e "Só criar o projeto Android" falhavam ao copiar o modelo do projeto Android ("Não foi possível copiar o modelo do projeto Android"). A cópia de pastas foi refeita e agora funciona no Windows (testado numa máquina Windows a cada mudança).
 - A primeira geração de cada jogo podia falhar logo depois de criar o repositório ("Não foi possível começar o repositório"), porque o GitHub leva alguns segundos para deixar o repositório novo pronto. Agora o Studio espera.

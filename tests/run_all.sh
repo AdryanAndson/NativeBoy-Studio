@@ -354,6 +354,20 @@ if [ -x "$N/build/host/apktest" ] && [ -n "$PP" ] && [ -x "$PP/NativeBoyStudio" 
   kill $FG 2>/dev/null
   rm -rf "$T"
 fi
+# 4c. Browser version on GitHub: web project + upload/compile/download of the page against the fake GitHub
+if [ -n "$PP" ] && [ -x "$PP/NativeBoyStudio" ] && [ -f "$N/tests/roms/botoes_test.gb" ] && command -v curl >/dev/null; then
+  T=$(mktemp -d)
+  PORT=$((20000 + RANDOM % 20000))
+  python3 "$N/tests/fake_github.py" $PORT "$T/gh.log" & FG=$!
+  sleep 1
+  HOME="$T/home" XDG_DATA_HOME= NB_GITHUB_API=http://127.0.0.1:$PORT NB_GITHUB_TOKEN=chave-de-teste "$PP/NativeBoyStudio" --convert "$N/tests/roms/botoes_test.gb" --export --web-github --frames 600 --projects "$T/p" --games "$T/j" > "$T/web.log" 2>&1
+  W=$(grep -m1 "^WEB:" "$T/web.log" | sed 's/^WEB: //'); S=$(grep -m1 "^SITE:" "$T/web.log" | sed 's/^SITE: //'); Z=$(grep -m1 "^ZIP:" "$T/web.log" | sed 's/^ZIP: //')
+  if [ -n "$W" ] && [ -f "$W/.github/workflows/web.yml" ] && [ -f "$W/web/build.sh" ] && [ -f "$W/jogo/src/rom.bin" ] && [ -f "$S/index.html" ] && [ -f "$S/index.wasm" ] && [ -f "$Z" ]; then
+    ok "Versão web pelo GitHub (servidor de teste)" "projeto web de $(find "$W" -type f -not -path '*/site/*' | wc -l) arquivos; página (index.html + .wasm) e .zip baixados"
+  else ko "Versão web pelo GitHub" "$(tail -3 "$T/web.log" 2>/dev/null | tr '\n' ' ')"; fi
+  kill $FG 2>/dev/null
+  rm -rf "$T"
+fi
 # 5. PPU accuracy against hardware reference images (informative, not pass/fail)
 MB=${MEALYBUG:-$N/../deps/mealybug}; MBE=${MEALYBUG_EXPECTED:-$N/../deps/mealybug-tearoom-tests/expected}
 if [ -d "$MB" ] && [ -d "$MBE" ]; then
