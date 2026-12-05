@@ -1,0 +1,19 @@
+Versão para navegador - NativeBoy Studio
+=========================================
+
+Este é o projeto da versão web do jogo (WebAssembly). O NativeBoy Studio envia esta pasta para um
+repositório PRIVADO da sua conta do GitHub, que compila de graça e devolve a pasta "site" pronta.
+
+Como publicar o jogo:
+  - itch.io: crie um projeto do tipo "HTML", envie o arquivo <nome>-web.zip e marque
+    "This file will be played in the browser".
+  - GitHub Pages: num repositório público, coloque os arquivos da pasta "site" e ative o Pages
+    (Settings > Pages).
+  - Qualquer hospedagem de sites: envie os arquivos da pasta "site".
+
+Abrir o index.html direto do disco (duplo clique) não funciona: os navegadores só carregam o jogo
+por um endereço http. No Studio, use "Testar no navegador".
+
+Só publique jogos que você tem o direito de distribuir (jogos seus ou com licença livre).
+
+Compilar no seu computador (opcional): instale o Emscripten e rode  web/build.sh

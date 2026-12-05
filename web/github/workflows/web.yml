@@ -1,0 +1,28 @@
+name: web
+# Compiles the browser version of the game (Emscripten) and publishes it as a release "web-<commit>":
+# the files of the page (index.html, index.js, index.wasm, index.data) and a .zip with all of them
+# (the .zip goes straight to itch.io as an HTML5 game).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.74
+          actions-cache-folder: emsdk-cache
+      - name: Compilar para o navegador
+        run: bash web/build.sh
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARQ=$(sed -n 's/^arquivo=//p' jogo-web.properties)
+          (cd site && zip -q -r "../${ARQ:-jogo}-web.zip" .)
+          gh release create "web-${GITHUB_SHA::7}" site/* "${ARQ:-jogo}-web.zip" --title "Versão para navegador ${GITHUB_SHA::7}" --notes "Gerado pelo NativeBoy Studio" --target "$GITHUB_SHA"

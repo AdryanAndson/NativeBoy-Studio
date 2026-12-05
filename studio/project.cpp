@@ -1228,6 +1228,73 @@ bool Project::make_android_project(const std::string& games_root, const Toolchai
     return true;
 }
 
+bool Project::make_web_project(const std::string& games_root, const Toolchain& tc, BuildLog& log, std::string& err, std::string& out_dir) {
+    const std::string game_dir = ini.get("pasta_exportada", "");
+    if (game_dir.empty() || !plat::file_exists(plat::join(game_dir, "config/jogo.ini"))) { err = "Exporte o jogo para o PC primeiro (a versão web usa os mesmos arquivos)."; return false; }
+    const std::string tpl = plat::join(tc.sdk, "web");
+    if (!plat::file_exists(plat::join(tpl, "build.sh"))) { err = "O modelo da versão web não está no SDK do Studio (" + tpl + ")."; return false; }
+    if (!plat::file_exists(path("src/rom.bin"))) { err = "Converta o jogo antes (falta o código gerado em src/)."; return false; }
+    out_dir = plat::join(plat::join(games_root, "Web"), name);
+    for (const char* sub : {"jogo", "nativeboy", "web", "obj"}) plat::remove_tree(plat::join(out_dir, sub));
+    if (!plat::make_dirs(out_dir)) { err = "Não foi possível criar " + out_dir; return false; }
+    // the build script, the page and the GitHub workflow
+    if (!plat::copy_tree(tpl, plat::join(out_dir, "web"))) { err = "Não foi possível copiar o modelo da versão web."; return false; }
+    plat::remove_tree(plat::join(out_dir, "web/github"));
+    plat::make_dirs(plat::join(out_dir, ".github/workflows"));
+    plat::copy_file(plat::join(tpl, "github/workflows/web.yml"), plat::join(out_dir, ".github/workflows/web.yml"));
+    plat::copy_file(plat::join(tpl, "LEIA-ME-WEB.txt"), plat::join(out_dir, "LEIA-ME-WEB.txt"));
+    plat::remove_file(plat::join(out_dir, "web/LEIA-ME-WEB.txt"));
+    plat::write_text(plat::join(out_dir, ".gitignore"), "obj/\nsite/\n*.zip\n");
+    // the page shows the game's name (HTML: & < > " escaped)
+    {
+        std::string page, esc;
+        plat::read_text(plat::join(out_dir, "web/pagina.html"), page);
+        for (char c : name) esc += c == '&' ? std::string("&amp;") : c == '<' ? std::string("&lt;") : c == '>' ? std::string("&gt;") : c == '"' ? std::string("&quot;") : std::string(1, c);
+        for (size_t at; (at = page.find("__NOME__")) != std::string::npos;) page.replace(at, 8, esc);
+        plat::write_text(plat::join(out_dir, "web/pagina.html"), page);
+    }
+    // NativeBoy runtime sources, and their list for web/build.sh
+    const std::string nb = plat::join(out_dir, "nativeboy");
+    for (const char* sub : {"core", "common", "imgui", "stb"}) plat::copy_tree(plat::join(tc.sdk, sub), plat::join(nb, sub));
+    plat::make_dirs(plat::join(nb, "runtime"));
+    for (const char* f : {"main.cpp", "selftest.cpp"}) plat::copy_file(plat::join(tc.sdk, std::string("runtime/") + f), plat::join(nb, std::string("runtime/") + f));
+    std::string fontes;
+    for (auto& src : tc.runtime_sources()) {
+        std::string rel = src.substr(tc.sdk.size() + 1);
+        for (char& c : rel) if (c == '\\') c = '/';
+        fontes += rel + "\n";
+    }
+    plat::write_text(plat::join(out_dir, "web/fontes.txt"), fontes);
+    // the game's generated code (the ROM goes as a C array, made by web/rom_para_c.py)
+    const std::string js = plat::join(out_dir, "jogo/src");
+    plat::make_dirs(js);
+    int nsrc = 0;
+    for (auto& f : plat::list_dir(path("src"), false)) {
+        const bool code = f.size() > 4 && (f.substr(f.size() - 4) == ".cpp" || f.substr(f.size() - 2) == ".h");
+        if (code || f == "rom.bin") { plat::copy_file(path("src/" + f), plat::join(js, f)); nsrc++; }
+    }
+    if (plat::file_exists(path("mods/hooks.cpp"))) plat::copy_file(path("mods/hooks.cpp"), plat::join(js, "hooks_usuario.cpp"));
+    // the game files (packed into the page at /jogo)
+    const std::string aa = plat::join(out_dir, "jogo/arquivos");
+    for (auto& rel : game_files(game_dir)) {
+        if (rel.compare(0, 7, "assets/") != 0 && rel.compare(0, 7, "config/") != 0) continue;
+        if (rel == "config/estatisticas_nativas.txt" || rel == "config/instalado.ini") continue;
+        const std::string dst = plat::join(aa, rel);
+        plat::make_dirs(plat::parent(dst));
+        plat::copy_file(plat::join(game_dir, rel), dst);
+    }
+    {   // the page is the window: no window size or full screen from the PC version
+        Settings s; s.load(plat::join(aa, "config/settings.ini")); s.path = plat::join(aa, "config/settings.ini");
+        for (const char* k : {"janela", "fullscreen", "janela_w", "janela_h", "janela_x", "janela_y", "janela_maximizada", "sempre_no_topo"}) s.kv.erase(k);
+        s.save();
+    }
+    plat::write_text(plat::join(out_dir, "jogo-web.properties"), "# Preenchido pelo NativeBoy Studio\narquivo=" + ascii_id(exe_name) + "\n");
+    ini.set("pasta_web", out_dir);
+    save();
+    if (log.line) log.line("Projeto da versão web criado em " + out_dir + " (" + std::to_string(nsrc) + " arquivos do jogo).");
+    return true;
+}
+
 bool Project::make_deb(const std::string& game_dir, const std::string& games_root, BuildLog& log, std::string& err, std::string& out_file) {
     Settings gi; gi.load(plat::join(game_dir, "config/jogo.ini"));
     std::string name = gi.get("nome", exe_name), stamp = gi.get("exportado", plat::now_stamp());

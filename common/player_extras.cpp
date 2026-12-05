@@ -587,7 +587,9 @@ void GamePlayer::draw_start_screen(const SDL_Rect& area) {
     items.push_back({I_NEW, "Novo jogo"});
     items.push_back({I_LOAD, "Carregar estado salvo"});
     items.push_back({I_OPT, "Opções"});
-    items.push_back({I_QUIT, "Sair"});
+#ifndef __EMSCRIPTEN__
+    items.push_back({I_QUIT, "Sair"});        // (in the browser the page is simply closed)
+#endif
     int n = (int)items.size();
     start_sel = ((start_sel + start_move) % n + n) % n;
     start_move = 0;

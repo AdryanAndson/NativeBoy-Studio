@@ -65,6 +65,8 @@ struct Project {
     // installers: Windows "Instalar <name>.exe" (own installer, per user, with uninstaller) and Linux .deb
     bool make_installer_windows(const std::string& game_dir, const std::string& games_root, const Toolchain& tc, BuildLog& log, std::string& err, std::string& out_file);
     bool make_android_project(const std::string& games_root, const Toolchain& tc, BuildLog& log, std::string& err, std::string& out_dir);
+    // browser version (WebAssembly): Meus Jogos/Web/<name>/ - built by GitHub (web/build.sh + workflow)
+    bool make_web_project(const std::string& games_root, const Toolchain& tc, BuildLog& log, std::string& err, std::string& out_dir);
     bool make_deb(const std::string& game_dir, const std::string& games_root, BuildLog& log, std::string& err, std::string& out_file);
     bool make_single_exe(const std::string& game_dir, const std::string& games_root, const Toolchain& tc, BuildLog& log, std::string& err, std::string& out_file);
 

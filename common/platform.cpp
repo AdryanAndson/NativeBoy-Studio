@@ -60,7 +60,9 @@ static std::string U(const std::wstring& w) {
 #endif
 
 std::string exe_dir() {
-#if defined(__ANDROID__)
+#if defined(__EMSCRIPTEN__)
+    return "/jogo";              // (browser: the game files are packed into the page's virtual folder /jogo)
+#elif defined(__ANDROID__)
     // the app's private folder: the game files are copied there from the APK on the first start
     const char* p = SDL_AndroidGetInternalStoragePath();
     return p ? p : ".";
@@ -84,6 +86,8 @@ std::string user_data_dir(const std::string& app) {
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) { base = U(p); CoTaskMemFree(p); }
     else base = exe_dir();
     std::string d = join(base, app);
+#elif defined(__EMSCRIPTEN__)
+    std::string d = join("/dados", app);     // (browser: kept in the browser's storage, see runtime/main.cpp)
 #elif defined(__ANDROID__)
     std::string d = join(exe_dir(), app);
 #else

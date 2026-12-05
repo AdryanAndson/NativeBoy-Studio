@@ -325,6 +325,15 @@ void sfx(Sfx kind) {
         if (state == 0) {
             if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { sfx_failed = true; return; }
             state = 1;
+#ifdef __EMSCRIPTEN__
+            {   // (browser: no threads)
+                SDL_AudioSpec want = {}, got = {};
+                want.freq = 44100; want.format = AUDIO_F32SYS; want.channels = 1; want.samples = 512;
+                SDL_AudioDeviceID d = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
+                if (d && (got.format != AUDIO_F32SYS || got.channels != 1)) { SDL_CloseAudioDevice(d); d = 0; }
+                opened = d; state = d ? 2 : 3;
+            }
+#else
             std::thread([] {
                 SDL_AudioSpec want = {}, got = {};
                 want.freq = 44100; want.format = AUDIO_F32SYS; want.channels = 1; want.samples = 512;
@@ -334,6 +343,7 @@ void sfx(Sfx kind) {
                 state = d ? 2 : 3;
             }).detach();
             for (int i = 0; i < 20 && state == 1; i++) SDL_Delay(5);
+#endif
         }
         if (state == 3) { sfx_failed = true; return; }
         if (state != 2) return;

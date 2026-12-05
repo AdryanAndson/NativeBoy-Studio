@@ -15,6 +15,9 @@
 #include <windows.h>
 #endif
 #include <cstdlib>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <cstring>
 #include <string>
 
@@ -143,6 +146,16 @@ int main(int argc, char** argv) {
     apk_unpack(plat::exe_dir());
     NB_STEP("arquivos do APK prontos");
 #endif
+#ifdef __EMSCRIPTEN__
+    // browser: the saves live in the browser's storage (IndexedDB), mounted at /dados; wait for it to load
+    EM_ASM({
+        FS.mkdir('/dados');
+        FS.mount(IDBFS, {}, '/dados');
+        Module.nbFsReady = 0;
+        FS.syncfs(true, function(err) { Module.nbFsReady = 1; });
+    });
+    for (int i = 0; i < 500 && !EM_ASM_INT({ return Module.nbFsReady; }); i++) emscripten_sleep(10);
+#endif
     std::string base = plat::exe_dir();
     // installed by a package (Linux .deb in /opt): the game folder is read-only, so saves, settings and
     // captures go to the user's data folder; the creator's default settings are copied there once
@@ -150,6 +163,9 @@ int main(int argc, char** argv) {
     {
         Settings inst; inst.load(plat::join(base, "config/instalado.ini"));
         std::string id = inst.get("id", "");
+#ifdef __EMSCRIPTEN__
+        id = "navegador";        // (the page's files are read-only: settings and saves go to /dados)
+#endif
         if (!id.empty()) {
             data = plat::join(plat::join(plat::user_data_dir(), "nativeboy/jogos"), id);
             plat::make_dirs(plat::join(data, "config"));
@@ -198,6 +214,11 @@ int main(int argc, char** argv) {
             if (px + 40 >= r.x && py >= r.y && px + 40 < r.x + r.w && py + 20 < r.y + r.h) { wx = px; wy = py; ww = pre.geti("janela_w", ww); wh = pre.geti("janela_h", wh); break; }
         }
     }
+#ifdef __EMSCRIPTEN__
+    // the game fills the browser page (it follows the page's size)
+    ww = EM_ASM_INT({ return window.innerWidth; });
+    wh = EM_ASM_INT({ return window.innerHeight; });
+#endif
 #ifdef NB_MOBILE
     SDL_Window* win = SDL_CreateWindow(title.c_str(), wx, wy, ww, wh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN
 #ifdef __ANDROID__
@@ -305,7 +326,11 @@ int main(int argc, char** argv) {
         if (want_title != cur_title) { SDL_SetWindowTitle(win, want_title.c_str()); cur_title = want_title; }
         bool on_top = player.cfg.getb("sempre_no_topo", false);
         if (on_top != cur_on_top) { SDL_SetWindowAlwaysOnTop(win, on_top ? SDL_TRUE : SDL_FALSE); cur_on_top = on_top; }
+#ifdef __EMSCRIPTEN__
+        player.want_quit = false;            // ("Sair" makes no sense in a page)
+#else
         if (player.want_quit) { NB_STEP("sair pelo jogo (menu ou console)"); player.want_quit = false; player.power_off_begin(); }
+#endif
         if (player.power_off_done()) quit = true;
         if (player.want_minimize) { player.want_minimize = false; SDL_MinimizeWindow(win); }
 #ifdef NB_MOBILE
@@ -366,6 +391,25 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), ren);
         SDL_RenderPresent(ren);
         { static int shown = 0; if (shown < 3 && ++shown) NB_STEP("quadro %d desenhado", shown); }
+#ifdef __EMSCRIPTEN__
+        {
+            // the page: hides its "loading" screen at the first frame
+            static bool told = false;
+            if (!told) { told = true; EM_ASM({ if (Module.nbStarted) Module.nbStarted(); }); }
+            // progress kept in the browser every 20 s (cartridge save, "continue" point, play time)
+            static Uint32 last_save = SDL_GetTicks();
+            if (SDL_GetTicks() - last_save > 20000) {
+                last_save = SDL_GetTicks();
+                if (!player.start_screen && !player.ask_continue) player.suspend_save();
+                EM_ASM({ if (!Module.nbSyncing) { Module.nbSyncing = 1; FS.syncfs(false, function() { Module.nbSyncing = 0; }); } });
+            }
+            // about 60 pictures a second; the rest of the time goes back to the browser
+            static Uint32 frame_t = SDL_GetTicks();
+            const Uint32 spent = SDL_GetTicks() - frame_t;
+            emscripten_sleep(spent < 16 ? 16 - spent : 1);
+            frame_t = SDL_GetTicks();
+        }
+#endif
     }
     save_window(win, player);
     player.stop();

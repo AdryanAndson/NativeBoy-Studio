@@ -132,7 +132,8 @@ void list_rec(const std::string& root, const std::string& rel, std::vector<std::
     for (auto& s : plat::list_dir(d, true)) {
         const std::string r2 = rel.empty() ? s : rel + "/" + s;
         // what GitHub creates on its own while compiling is not sent
-        if (r2 == "build" || r2 == ".gradle" || r2 == "SDL2" || r2 == "app/build" || r2 == "app/.cxx" || r2 == "app/src/main/java/org/libsdl" || r2 == ".git") continue;
+        if (r2 == "build" || r2 == ".gradle" || r2 == "SDL2" || r2 == "app/build" || r2 == "app/.cxx" || r2 == "app/src/main/java/org/libsdl" || r2 == ".git" ||
+            r2 == "site" || r2 == "obj") continue;                // (web: the page that came back, the compiled objects)
         list_rec(root, r2, out);
     }
 }
@@ -157,13 +158,31 @@ std::string apk_repo_name(const std::string& game) {
     return r.size() > 60 ? r.substr(0, 60) : r;
 }
 
+std::string web_repo_name(const std::string& game) {
+    std::string r = apk_repo_name(game);
+    return "nativeboy-web-" + r.substr(std::string("nativeboy-apk-").size() <= r.size() ? std::string("nativeboy-apk-").size() : r.size());
+}
+
+static bool build_on_github(const std::string& project_dir, const std::string& token, const std::string& repo,
+                            const std::string& out_dir, const std::string& site_dir, bool web, BuildLog& log, ApkResult& res, std::string& err);
+
 bool build_apk_on_github(const std::string& project_dir, const std::string& token, const std::string& repo,
                          const std::string& out_dir, BuildLog& log, ApkResult& res, std::string& err) {
+    return build_on_github(project_dir, token, repo, out_dir, "", false, log, res, err);
+}
+bool build_web_on_github(const std::string& project_dir, const std::string& token, const std::string& repo,
+                         const std::string& out_dir, const std::string& site_dir, BuildLog& log, ApkResult& res, std::string& err) {
+    return build_on_github(project_dir, token, repo, out_dir, site_dir, true, log, res, err);
+}
+
+static bool build_on_github(const std::string& project_dir, const std::string& token, const std::string& repo,
+                            const std::string& out_dir, const std::string& site_dir, bool web, BuildLog& log, ApkResult& res, std::string& err) {
+    const std::string what = web ? "a versão web" : "o APK", tag = web ? "web-" : "apk-";
     plat::make_dirs(out_dir);
-    const std::string logpath = plat::join(out_dir, "registro-apk.txt");
+    const std::string logpath = plat::join(out_dir, web ? "registro-web.txt" : "registro-apk.txt");
     g_log = plat::fopen_utf8(logpath, "w");
     struct Close { ~Close() { if (g_log) { fclose(g_log); g_log = nullptr; } } } close_log;
-    logf("NativeBoy Studio - APK pelo GitHub");
+    logf(web ? "NativeBoy Studio - versão web pelo GitHub" : "NativeBoy Studio - APK pelo GitHub");
     logf("projeto: " + project_dir);
     logf("repositório: " + repo);
     auto say = [&](const std::string& s) { logf("> " + s); if (log.line) log.line(s); };
@@ -186,7 +205,7 @@ bool build_apk_on_github(const std::string& project_dir, const std::string& toke
     if (gh.status == 404) {
         say("Criando o repositório privado " + user + "/" + repo + "...");
         if (!gh.call("POST", "/user/repos", "{\"name\":\"" + json_esc(repo) + "\",\"private\":true,\"has_wiki\":false,\"has_projects\":false,"
-                                            "\"description\":\"APK gerado pelo NativeBoy Studio (contém dados do jogo: mantenha privado)\"}")) { err = gh.err; return false; }
+                                            "\"description\":\"" + std::string(web ? "Versão web" : "APK") + " gerado pelo NativeBoy Studio (contém dados do jogo: mantenha privado)\"}")) { err = gh.err; return false; }
         if (gh.status != 201) { err = "Não foi possível criar o repositório: " + gh.message() + ". A chave precisa da permissão \"repo\"."; return false; }
         wait_s(2);                                                    // (give GitHub a moment to set it up)
     } else if (gh.status != 200) { err = "Não foi possível ver o repositório: " + gh.message(); return false; }
@@ -201,8 +220,9 @@ bool build_apk_on_github(const std::string& project_dir, const std::string& toke
         if (!gh.call("GET", R + "/git/ref/heads/main")) { err = gh.err; return false; }
         if (gh.status == 200) { size_t at = 0; jget(gh.body, "object", 0, &at); head = jget(gh.body, "sha", at); break; }
         if (!sent_first) {
-            std::string first; plat::read_text(plat::join(project_dir, "LEIA-ME-ANDROID.txt"), first);
-            if (!gh.call("PUT", R + "/contents/LEIA-ME-ANDROID.txt", "{\"message\":\"Projeto Android do NativeBoy Studio\",\"branch\":\"main\",\"content\":\"" + b64(first) + "\"}")) { err = gh.err; return false; }
+            const std::string readme = web ? "LEIA-ME-WEB.txt" : "LEIA-ME-ANDROID.txt";
+            std::string first; plat::read_text(plat::join(project_dir, readme), first);
+            if (!gh.call("PUT", R + "/contents/" + readme, "{\"message\":\"Projeto Android do NativeBoy Studio\",\"branch\":\"main\",\"content\":\"" + b64(first) + "\"}")) { err = gh.err; return false; }
             if (gh.status == 404 && tries < 6) { wait_s(3); continue; }      // (the new repository is not ready yet)
             if (gh.status != 201 && gh.status != 200 && gh.status != 422) { err = "Não foi possível começar o repositório: " + gh.message(); return false; }
             sent_first = true;                                       // (422: the file is already there)
@@ -261,7 +281,7 @@ bool build_apk_on_github(const std::string& project_dir, const std::string& toke
         return false;
     }
     // 6. GitHub compiles (about 10 minutes the first time)
-    say("Arquivos enviados. O GitHub está compilando o APK (cerca de 10 minutos)...");
+    say(web ? "Arquivos enviados. O GitHub está compilando a versão web (cerca de 10 minutos)..." : "Arquivos enviados. O GitHub está compilando o APK (cerca de 10 minutos)...");
     std::string run_id, status, conclusion;
     const auto t0 = std::chrono::steady_clock::now();
     int last_min = -1;
@@ -286,22 +306,60 @@ bool build_apk_on_github(const std::string& project_dir, const std::string& toke
         wait_s(15);
     }
     if (conclusion != "success") { err = "A compilação no GitHub falhou (" + conclusion + "). Veja o motivo em " + res.run_url; return false; }
-    // 7. the APK, from the release the workflow made
-    if (!gh.call("GET", R + "/releases/tags/apk-" + commit.substr(0, 7)) || gh.status != 200) { err = "O APK não apareceu em " + res.repo_url + "/releases"; return false; }
-    size_t at = 0;
-    jget(gh.body, "assets", 0, &at);
-    const std::string asset_url = jget(gh.body, "url", at), asset_name = jget(gh.body, "name", at);
-    if (asset_url.empty()) { err = "O APK não apareceu em " + res.repo_url + "/releases"; return false; }
-    plat::HttpResult r;
-    std::vector<std::string> h = {"Authorization: Bearer " + gh.token, "Accept: application/octet-stream", "User-Agent: NativeBoyStudio"};
-    // (GitHub answers with a link to its file storage; the key is not sent there)
-    if (!plat::http_request("GET", asset_url, h, "", r, err, false)) return false;
-    if (r.status >= 300 && r.status < 400 && !r.location.empty()) { const std::string where = r.location; if (!plat::http_request("GET", where, {"User-Agent: NativeBoyStudio"}, "", r, err, true)) return false; }
-    if (r.status != 200 || r.body.size() < 1000 || r.body.compare(0, 2, "PK") != 0) { err = "Não foi possível baixar o APK (código " + std::to_string(r.status) + ")."; return false; }
+    // 7. the result, from the release the workflow made
+    if (!gh.call("GET", R + "/releases/tags/" + tag + commit.substr(0, 7)) || gh.status != 200) { err = "O resultado não apareceu em " + res.repo_url + "/releases"; return false; }
+    // every asset of the release: its API address (".../releases/assets/<id>") and name
+    std::vector<std::pair<std::string, std::string>> assets;
+    for (size_t p = 0; (p = gh.body.find("/releases/assets/", p)) != std::string::npos;) {
+        const size_t q0 = gh.body.rfind('"', p), q1 = gh.body.find('"', p);
+        if (q0 == std::string::npos || q1 == std::string::npos) break;
+        const std::string url = gh.body.substr(q0 + 1, q1 - q0 - 1);
+        size_t at = 0;
+        jget(gh.body, "id", q1, &at);
+        const std::string name = jget(gh.body, "name", q1);
+        if (url.compare(0, 4, "http") == 0 && !name.empty()) assets.push_back({url, name});
+        p = q1;
+    }
+    if (assets.empty()) { err = "O resultado não apareceu em " + res.repo_url + "/releases"; return false; }
+    auto download = [&](const std::string& url, std::string& body) {
+        plat::HttpResult r;
+        std::vector<std::string> h = {"Authorization: Bearer " + gh.token, "Accept: application/octet-stream", "User-Agent: NativeBoyStudio"};
+        // (GitHub answers with a link to its file storage; the key is not sent there)
+        if (!plat::http_request("GET", url, h, "", r, err, false)) return false;
+        if (r.status >= 300 && r.status < 400 && !r.location.empty()) { const std::string where = r.location; if (!plat::http_request("GET", where, {"User-Agent: NativeBoyStudio"}, "", r, err, true)) return false; }
+        logf("GET (arquivo) -> " + std::to_string(r.status) + " " + std::to_string(r.body.size()) + " bytes");
+        if (r.status != 200) { err = "Não foi possível baixar " + what + " (código " + std::to_string(r.status) + ")."; return false; }
+        body.swap(r.body);
+        return true;
+    };
     plat::make_dirs(out_dir);
-    res.apk = plat::join(out_dir, asset_name.empty() ? repo + ".apk" : asset_name);
-    if (!plat::write_file(res.apk, r.body.data(), r.body.size())) { err = "Não foi possível gravar " + res.apk; return false; }
+    if (!web) {
+        std::string body;
+        if (!download(assets[0].first, body)) return false;
+        if (body.size() < 1000 || body.compare(0, 2, "PK") != 0) { err = "O APK baixado veio incompleto."; return false; }
+        res.apk = plat::join(out_dir, assets[0].second);
+        if (!plat::write_file(res.apk, body.data(), body.size())) { err = "Não foi possível gravar " + res.apk; return false; }
+        if (log.progress) log.progress(1.f);
+        say("APK pronto: " + res.apk + " (" + std::to_string(body.size() / 1024) + " KB)");
+        return true;
+    }
+    // web: the page's files into site_dir, the .zip next to it
+    plat::remove_tree(site_dir);
+    plat::make_dirs(site_dir);
+    size_t total = 0;
+    for (auto& a : assets) {
+        if (cancelled()) { err = "Cancelado."; return false; }
+        std::string body;
+        if (!download(a.first, body)) return false;
+        const bool zip = a.second.size() > 4 && a.second.substr(a.second.size() - 4) == ".zip";
+        const std::string dst = zip ? plat::join(out_dir, a.second) : plat::join(site_dir, a.second);
+        if (!plat::write_file(dst, body.data(), body.size())) { err = "Não foi possível gravar " + dst; return false; }
+        if (zip) res.apk = dst;
+        total += body.size();
+    }
+    if (!plat::file_exists(plat::join(site_dir, "index.html")) || !plat::file_exists(plat::join(site_dir, "index.wasm"))) { err = "A versão web baixada veio incompleta (falta index.html ou index.wasm)."; return false; }
+    res.site = site_dir;
     if (log.progress) log.progress(1.f);
-    say("APK pronto: " + res.apk + " (" + std::to_string(r.body.size() / 1024) + " KB)");
+    say("Versão web pronta: " + site_dir + " (" + std::to_string(total / 1024) + " KB)");
     return true;
 }

@@ -31,7 +31,10 @@ class H(http.server.BaseHTTPRequestHandler):
         log("GET", p)
         if p == "/user": return self.send(200, {"login": "adryan"})
         m = re.match(r"/repos/adryan/([^/?]+)(.*)", p)
-        if p.startswith("/storage/"): return self.send(200, raw=b"PK\x03\x04" + b"APK-DE-TESTE" * 200)
+        if p.startswith("/storage/"):
+            k = p.split("/")[-1]
+            if k == "20": return self.send(200, raw=b"<!doctype html><title>jogo</title>")
+            return self.send(200, raw=b"PK\x03\x04" + ("ARQUIVO-%s-" % k).encode() * 200)
         if not m: return self.send(404, {"message": "Not Found"})
         r, rest = m.group(1), m.group(2)
         if r not in repos: return self.send(404, {"message": "Not Found"})
@@ -50,12 +53,19 @@ class H(http.server.BaseHTTPRequestHandler):
             sha = re.search(r"head_sha=([0-9a-f]+)", rest).group(1)
             return self.send(200, {"total_count": 1, "workflow_runs": [{"id": 777, "name": "apk", "head_sha": sha, "status": "completed",
                                     "conclusion": "failure" if fail else "success", "html_url": "https://github.com/adryan/%s/actions/runs/777" % r}]})
-        m3 = re.match(r"/releases/tags/apk-([0-9a-f]{7})", rest)
+        m3 = re.match(r"/releases/tags/(apk|web)-([0-9a-f]{7})", rest)
         if m3:
-            return self.send(200, {"tag_name": "apk-" + m3.group(1), "assets": [{"url": "http://127.0.0.1:%d/repos/adryan/%s/releases/assets/9" % (port, r), "id": 9, "name": "Jogo.apk"}]})
-        if rest == "/releases/assets/9":
+            base = "http://127.0.0.1:%d/repos/adryan/%s/releases/assets/" % (port, r)
+            up = {"login": "adryan", "url": "https://api.github.com/users/adryan"}
+            if m3.group(1) == "apk":
+                return self.send(200, {"tag_name": "apk-" + m3.group(2), "assets": [{"url": base + "9", "id": 9, "name": "Jogo.apk", "uploader": up}]})
+            names = ["index.html", "index.js", "index.wasm", "index.data", "PressStart2P-Regular.ttf", "Jogo-web.zip"]
+            return self.send(200, {"tag_name": "web-" + m3.group(2), "assets": [{"url": base + str(20 + i), "id": 20 + i, "name": n, "uploader": up,
+                                    "browser_download_url": "https://github.com/adryan/%s/releases/download/web-x/%s" % (r, n)} for i, n in enumerate(names)]})
+        m4 = re.match(r"/releases/assets/(\d+)", rest)
+        if m4:
             if self.headers.get("Accept") != "application/octet-stream": return self.send(415, {"message": "accept"})
-            return self.send(302, raw=b"", headers={"Location": "http://127.0.0.1:%d/storage/jogo.apk" % port})
+            return self.send(302, raw=b"", headers={"Location": "http://127.0.0.1:%d/storage/%s" % (port, m4.group(1))})
         return self.send(404, {"message": "Not Found"})
     def do_POST(self):
         if not self.auth(): return

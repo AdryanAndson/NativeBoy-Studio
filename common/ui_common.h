@@ -120,6 +120,14 @@ private:
 float ease_out(float t);
 // time in seconds (for blinking / pulsing)
 double now();
+// a short wait in the game loop (browser: nothing, the page gives the time back to the browser each frame)
+inline void idle(int ms) {
+#ifdef __EMSCRIPTEN__
+    (void)ms;
+#else
+    SDL_Delay(ms);
+#endif
+}
 
 inline ImTextureRef tex_ref(SDL_Texture* t) { return ImTextureRef((ImTextureID)(intptr_t)t); }
 // key-name helpers for remapping

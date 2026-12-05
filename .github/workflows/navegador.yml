@@ -1,0 +1,55 @@
+name: navegador
+# The browser version end to end: the Studio makes the web project of a test ROM, Emscripten compiles it
+# with the project's own web/build.sh, and a headless Chromium opens the page, presses the buttons and takes
+# screenshots (artifact "telas-navegador" + previews and results as annotations).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  navegador:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DEPS: ${{ github.workspace }}/deps
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pacotes do sistema
+        timeout-minutes: 25
+        run: |
+          for t in 1 2 3; do
+            timeout 300 sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 update && \
+            timeout 600 sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120 install -y g++ libsdl2-dev imagemagick p7zip-full fonts-dejavu-core zip && break
+            echo "nova tentativa ($t)"; sleep 10
+          done
+      - name: Dependências fixas
+        run: DEPS=$PWD/deps scripts/fetch_deps.sh
+      - name: Studio (Linux)
+        run: DEPS=$PWD/deps ./build_linux.sh
+      - name: Projeto web da ROM de teste
+        run: |
+          P=$(ls -d dist/linux/NativeBoyStudio-*-linux-x64 | tail -1)
+          HOME=$PWD/h "$P/NativeBoyStudio" --convert tests/roms/botoes_test.gb --export --web --frames 600 --projects $PWD/p --games $PWD/j | tee conv.log
+          W=$(sed -n 's/^WEB: //p' conv.log)
+          test -f "$W/web/build.sh"
+          echo "WEB=$W" >> $GITHUB_ENV
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.74
+          actions-cache-folder: emsdk-cache
+      - name: Compilar para o navegador (web/build.sh do projeto)
+        run: |
+          bash "$WEB/web/build.sh" 2>&1 | tail -40
+          ls -la "$WEB/site"
+          echo "::notice title=Tamanho da página::$(du -ch "$WEB"/site/* | tail -1 | cut -f1) ($(ls "$WEB/site" | tr '\n' ' '))"
+      - name: Abrir no navegador (Chromium) e jogar
+        run: |
+          (cd "$WEB/site" && python3 -m http.server 8642 >/dev/null 2>&1 &)
+          mkdir -p telas && cd tests && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.49.1 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          node navegador_teste.mjs http://127.0.0.1:8642/ ../telas | tee ../nav.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas-navegador
+          path: telas/

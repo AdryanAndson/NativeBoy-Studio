@@ -242,6 +242,15 @@ bool GamePlayer::start(const std::vector<u8>& rom, const std::string& bd, const 
     std::vector<u8> sav;
     if (m.cart.info.has_battery && plat::read_file(plat::join(saves_dir(), game_id + ".sav"), sav)) m.load_save_data(sav);
     scenery_load();
+#ifdef __EMSCRIPTEN__
+    if (audio == 0) {   // (browser: no threads; the page's sound starts at the first click or key)
+        SDL_AudioSpec want, have;
+        SDL_zero(want); SDL_zero(have);
+        want.freq = 48000; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 1024;
+        audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        if (audio) { m.apu->set_rate(have.freq); SDL_PauseAudioDevice(audio, 0); }
+    }
+#else
     if (audio == 0 && !audio_req) {
         plat::trace("abrindo o som");
         auto req = std::make_shared<AudioOpen>();
@@ -258,6 +267,7 @@ bool GamePlayer::start(const std::vector<u8>& rom, const std::string& bd, const 
         audio_poll();
         plat::trace(audio ? "som aberto" : audio_req ? "som ainda abrindo (o jogo segue sem som por enquanto)" : "sem som");
     }
+#endif
     for (int i = 0; i < SDL_NumJoysticks(); i++)
         if (SDL_IsGameController(i)) { SDL_GameController* c = SDL_GameControllerOpen(i); if (c) pads.push_back(c); }
     running = true; paused = false; menu_open = false;
@@ -552,8 +562,8 @@ void GamePlayer::update() {
         rumble_on = want_rumble;
     }
 
-    if (power_state == 1 || power_state == 2 || splash_on || ask_continue || start_screen) { SDL_Delay(5); return; }
-    if (paused || menu_open) { SDL_Delay(5); return; }
+    if (power_state == 1 || power_state == 2 || splash_on || ask_continue || start_screen) { ui::idle(5); return; }
+    if (paused || menu_open) { ui::idle(5); return; }
     // rewind: one saved moment back per displayed frame (2 game frames each)
     rewinding = rewind_in && !fidelity() && cfg.getb("rebobinar", true);
     if (rewinding) {
@@ -565,7 +575,7 @@ void GamePlayer::update() {
         const int n = held > 5000 ? 4 : held > 2000 ? 2 : 1;
         if (now - last >= 16) { last = now; if (rewind_step(n)) frame_ready = true; }
         m.apu->out.clear(); rw_out_mark = 0;
-        SDL_Delay(1);
+        ui::idle(1);
         return;
     }
     rw_hold_t0 = 0;
@@ -589,7 +599,7 @@ void GamePlayer::update() {
     bool going_fast = fast || fast_pad;
     fast_shown = going_fast;
     if (going_fast) frames = std::max(2, std::min(10, cfg.geti("velocidade_rapida", 4)));
-    if (frames == 0) { SDL_Delay(1); return; }
+    if (frames == 0) { ui::idle(1); return; }
     for (int i = 0; i < frames; i++) {
         if (m.dbg_bp && m.dbg_hit) break;                 // debugger stopped on a breakpoint
         m.run_frame(native);
@@ -1369,7 +1379,9 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
             }
             if (m.cart.info.mbc == 7) ImGui::TextDisabled("Cartucho com sensor de inclinação: incline com o analógico direito ou as teclas I, J, K, L.");
             ImGui::Spacing();
+#ifndef __EMSCRIPTEN__
             if (ImGui::Button("Sair do jogo", ImVec2(200, 0))) want_quit = true;
+#endif
             
         }
         if (tab("Vídeo", 1)) {

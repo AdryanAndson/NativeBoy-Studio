@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#120e22">
+<title>__NOME__</title>
+<style>
+@font-face { font-family: px; src: url(PressStart2P-Regular.ttf); }
+html, body { margin: 0; height: 100%; background: #120e22; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+canvas { display: block; outline: none; }
+#carga { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+         background: radial-gradient(circle at 50% 40%, #2c2058, #0d0a1a 70%); transition: opacity .5s; z-index: 2; }
+.carcaca { background: #565868; padding: 16px 16px 14px 44px; border-radius: 14px; position: relative;
+           box-shadow: 0 10px 32px #0009, inset 0 2px 0 #ffffff22; }
+.carcaca::before { content: ""; position: absolute; left: 18px; top: 50%; width: 9px; height: 9px; margin-top: -5px;
+                   border-radius: 50%; background: #e82834; box-shadow: 0 0 10px #e82834; }
+.faixa { display: flex; gap: 0; margin: -4px 0 10px 0; height: 3px; }
+.faixa i { flex: 1; }
+.lcd { background: #e0f8d0; color: #081820; width: min(70vw, 420px); padding: 26px 18px 20px; text-align: center; border-radius: 3px;
+       background-image: repeating-linear-gradient(#0000 0 2px, #0000000c 2px 3px), linear-gradient(#ffffff40, #ffffff00 45%); }
+.nome { font: clamp(12px, 3.2vw, 20px)/1.6 px, monospace; word-break: break-word; }
+.blocos { display: flex; gap: 4px; justify-content: center; margin-top: 18px; }
+.blocos i { width: 10px; height: 14px; background: #88c070; }
+.blocos i.on { background: #081820; }
+#estado { font: 8px/1.6 px, monospace; margin-top: 14px; color: #346856; }
+.dica { margin-top: 22px; font: 13px/1.7 system-ui, sans-serif; color: #b8b0d8; text-align: center; max-width: 92vw; }
+.dica b { color: #f4c41a; font-weight: 600; }
+.dica small { color: #7d74a8; }
+#botoes { position: fixed; top: 8px; right: 8px; display: flex; gap: 6px; opacity: .3; transition: opacity .3s; z-index: 1; }
+#botoes:hover { opacity: 1; }
+#botoes button { font: 12px system-ui, sans-serif; background: #2a1f52cc; color: #fff; border: 1px solid #6b4fb8; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+<div id="carga">
+  <div class="carcaca">
+    <div class="faixa"><i style="background:#d62c56"></i><i style="background:#7c4ece"></i><i style="background:#8cc41e"></i><i style="background:#f4c41a"></i><i style="background:#1ca4be"></i></div>
+    <div class="lcd">
+      <div class="nome">__NOME__</div>
+      <div class="blocos" id="blocos"></div>
+      <div id="estado">CARREGANDO</div>
+    </div>
+  </div>
+  <div class="dica">
+    <b>Setas</b> direcional · <b>X</b> botão A · <b>Z</b> botão B · <b>Enter</b> Start · <b>Shift</b> Select · <b>Esc</b> menu<br>
+    Controle (gamepad) e toque na tela também funcionam. O progresso fica salvo neste navegador.<br>
+    <small>Feito com NativeBoy Studio</small>
+  </div>
+</div>
+<div id="botoes"><button id="cheia" title="Tela cheia (F11)">Tela cheia</button></div>
+<script>
+var blocos = document.getElementById('blocos');
+for (var i = 0; i < 16; i++) blocos.appendChild(document.createElement('i'));
+function progresso(f) { var b = blocos.children; for (var i = 0; i < b.length; i++) b[i].className = i < f * b.length ? 'on' : ''; }
+function gravar() { try { if (typeof FS !== 'undefined') FS.syncfs(false, function () {}); } catch (e) {} }
+var Module = {
+  canvas: document.getElementById('canvas'),
+  setStatus: function (t) {
+    var m = t && t.match(/\((\d+(\.\d+)?)\/(\d+)\)/);
+    if (m) progresso(m[1] / m[3]);
+    else if (t) document.getElementById('estado').textContent = t.indexOf('Running') >= 0 ? 'LIGANDO...' : 'CARREGANDO';
+  },
+  // the game calls this at its first picture
+  nbStarted: function () {
+    progresso(1);
+    var c = document.getElementById('carga');
+    c.style.opacity = 0;
+    setTimeout(function () { c.remove(); }, 600);
+    Module.canvas.focus();
+  },
+  print: function (t) { console.log(t); },
+  printErr: function (t) { console.warn(t); }
+};
+document.getElementById('cheia').onclick = function () {
+  var el = document.documentElement;
+  (el.requestFullscreen || el.webkitRequestFullscreen || function () {}).call(el);
+  Module.canvas.focus();
+};
+// the progress is kept when the tab is hidden or closed
+window.addEventListener('pagehide', gravar);
+document.addEventListener('visibilitychange', function () { if (document.hidden) gravar(); });
+window.onerror = function (m) { var e = document.getElementById('estado'); if (e) e.textContent = 'ERRO: ' + m; };
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

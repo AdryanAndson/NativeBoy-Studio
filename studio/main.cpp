@@ -10,6 +10,7 @@
 #include "jobs.h"
 #include "project.h"
 #include "github_apk.h"
+#include "web_server.h"
 #include "perfis.h"
 #include "studio_extras.h"
 #include "toolchain.h"
@@ -142,6 +143,7 @@ struct App {
     bool export_windows = false;   // CLI --windows
     bool export_android = false;   // CLI --android (Android project for the APK)
     bool export_apk = false;       // CLI --apk-github (APK compiled on GitHub; key in NB_GITHUB_TOKEN)
+    bool export_web = false, export_web_build = false;   // CLI --web (browser project) / --web-github (compiled on GitHub)
     Toolchain tcw;          // Linux: MinGW-w64 toolchain for Windows .exe (detected on demand)
     Screen screen = SC_HOME;
     std::unique_ptr<Project> proj;
@@ -217,7 +219,8 @@ struct App {
     char url_buf[256] = "";
     // Android: APK built on GitHub
     char gh_token[128] = "";
-    bool gh_remember = false, gh_loaded = false, android_open = false;
+    bool gh_remember = false, gh_loaded = false, android_open = false, web_open = false;
+    std::string web_url;                    // local address of "Testar no navegador"
 
     std::string projects_root() const { return prefs.get("pasta_projetos", plat::join(plat::join(plat::documents_dir(), "NativeBoy Studio"), "Projetos")); }
     std::string games_root() const { return prefs.get("pasta_jogos", plat::join(plat::join(plat::documents_dir(), "NativeBoy Studio"), "Meus Jogos")); }
@@ -495,6 +498,68 @@ struct App {
             if (apk) { notify("APK pronto! Copie para o celular e instale."); plat::open_in_explorer(plat::parent(proj->ini.get("apk_arquivo", ""))); }
             else { notify("Projeto Android criado"); plat::open_in_explorer(proj->ini.get("pasta_android", "")); }
         });
+    }
+
+    // browser version: project in Meus Jogos/Web/<name>; with build = true, GitHub compiles it and the page
+    // comes back to Meus Jogos/Web/<name>/site (+ <name>-web.zip for itch.io)
+    void run_web(bool build) {
+        Project* p = proj.get();
+        std::string root = games_root(), token = gh_token;
+        while (!token.empty() && (unsigned char)token.back() <= ' ') token.pop_back();
+        while (!token.empty() && (unsigned char)token.front() <= ' ') token.erase(0, 1);
+        snprintf(gh_token, sizeof gh_token, "%s", token.c_str());
+        if (build && token.empty()) { error("Versão web no GitHub", "Cole a chave de acesso do GitHub (token) no campo acima."); return; }
+        if (gh_remember) prefs.set("github_token", token); else prefs.set("github_token", "");
+        prefs.save();
+        job.start(build ? "Gerando a versão web de " + p->name : "Projeto web de " + p->name, [this, p, root, token, build](BuildLog& log, std::string& err) {
+            std::string out;
+            if (p->ini.get("pasta_exportada", "").empty() || !plat::file_exists(p->ini.get("pasta_exportada", ""))) {
+                if (log.line) log.line("Exportando o jogo primeiro...");
+                if (!p->step_export(root, tc, log, err, out)) return false;
+            }
+            if (!p->make_web_project(root, tc, log, err, out)) return false;
+            if (!build) return true;
+            ApkResult r;
+            const bool ok = build_web_on_github(out, token, web_repo_name(p->name), plat::join(root, "Web"), plat::join(out, "site"), log, r, err);
+            p->ini.set("web_repositorio", r.repo_url);
+            if (ok) { p->ini.set("web_site", r.site); p->ini.set("web_zip", r.apk); }
+            p->save();
+            return ok;
+        }, [this, build](bool ok) {
+            if (!ok) { error(build ? "Não foi possível gerar a versão web" : "Não foi possível criar o projeto web", job.error); return; }
+            if (build) { notify("Versão web pronta! Clique em \"Testar no navegador\"."); test_web(); }
+            else { notify("Projeto web criado"); plat::open_in_explorer(proj->ini.get("pasta_web", "")); }
+        });
+    }
+    void test_web() {
+        const std::string site = proj ? proj->ini.get("web_site", "") : "";
+        if (site.empty() || !plat::file_exists(plat::join(site, "index.html"))) { error("Testar no navegador", "Gere a versão web primeiro."); return; }
+        std::string err;
+        web_url = web_serve(site, err);
+        if (web_url.empty()) { error("Testar no navegador", err); return; }
+        plat::open_url(web_url);
+    }
+    // the GitHub key (shared by the APK and the browser version)
+    void draw_github_key(const char* id) {
+        ImGui::PushID(id);
+        const bool have = gh_token[0] != 0;
+        static bool editing = false;
+        if (have && !editing) {
+            ui::status_line(0, "Chave do GitHub colada.");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Trocar a chave")) editing = true;
+        } else {
+            ImGui::TextColored(COL_DIM, "1. Crie uma chave de acesso (marque \"repo\" e \"workflow\"):");
+            if (ImGui::SmallButton("Abrir a página do GitHub para criar a chave"))
+                plat::open_url("https://github.com/settings/tokens/new?scopes=repo,workflow&description=NativeBoy%20Studio");
+            ImGui::TextColored(COL_DIM, "2. Cole a chave aqui:");
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputTextWithHint("##ghtoken", "ghp_...", gh_token, sizeof gh_token, ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue)) editing = false;
+            if (ImGui::IsItemDeactivated() && gh_token[0]) editing = false;
+            ImGui::Checkbox("Lembrar a chave neste computador", &gh_remember);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("A chave fica gravada nas preferências do Studio, só neste computador.\nDesmarque em computadores compartilhados.");
+        }
+        ImGui::PopID();
     }
 
     // ------------------------------------------------------------------ textures
@@ -1411,20 +1476,36 @@ void App::draw_convert() {
     if ((android_open = ImGui::CollapsingHeader("Celular Android (APK)"))) {
         ImGui::TextWrapped("Gera um aplicativo Android (.apk) do jogo, com controles na tela, que funciona em pé e deitado. "
                            "O APK é compilado de graça pelo GitHub, num repositório PRIVADO da sua conta.");
-        ImGui::TextColored(COL_DIM, "1. Crie uma chave de acesso (marque \"repo\" e \"workflow\"):");
-        if (ImGui::SmallButton("Abrir a página do GitHub para criar a chave"))
-            plat::open_url("https://github.com/settings/tokens/new?scopes=repo,workflow&description=NativeBoy%20Studio");
-        ImGui::TextColored(COL_DIM, "2. Cole a chave aqui:");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##ghtoken", "ghp_...", gh_token, sizeof gh_token, ImGuiInputTextFlags_Password);
-        ImGui::Checkbox("Lembrar a chave neste computador", &gh_remember);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A chave fica gravada nas preferências do Studio, só neste computador.\nDesmarque em computadores compartilhados.");
-        if (ImGui::Button("Gerar APK no GitHub", ImVec2(-1, 0))) run_android(true);
+        draw_github_key("apk");
+        if (ui::icon_button(ui::IC_EXPORT, "Gerar APK no GitHub", ImVec2(-1, 0), true)) run_android(true);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Envia o projeto Android para o repositório privado \"%s\" e espera o GitHub compilar\n(uns 10 minutos na primeira vez, menos depois). O APK vai para \"Meus Jogos/Android\".\nPara instalar: copie o APK para o celular e abra (permita \"instalar apps desconhecidos\").", apk_repo_name(proj->name).c_str());
         if (ImGui::Button("Só criar o projeto Android (para o Android Studio)", ImVec2(-1, 0))) run_android(false);
         const std::string apk = proj->ini.get("apk_arquivo", ""), repo = proj->ini.get("apk_repositorio", "");
         if (!apk.empty() && plat::file_exists(apk) && ImGui::Button("Abrir pasta do APK", ImVec2(-1, 0))) plat::open_in_explorer(plat::parent(apk));
         if (!repo.empty() && ImGui::SmallButton("Ver o repositório no GitHub")) plat::open_url(repo);
+    }
+    // ---- browser version
+    ImGui::SetNextItemOpen(web_open, ImGuiCond_Once);
+    if ((web_open = ImGui::CollapsingHeader("Navegador (versão web)"))) {
+        ImGui::TextWrapped("Gera uma página para jogar no navegador, no PC ou no celular, sem instalar nada. "
+                           "O GitHub compila de graça (WebAssembly), num repositório PRIVADO da sua conta, e a página volta para \"Meus Jogos/Web\".");
+        draw_github_key("web");
+        if (ui::icon_button(ui::IC_MONITOR, "Gerar versão web no GitHub", ImVec2(-1, 0), true)) run_web(true);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Envia o projeto para o repositório privado \"%s\" e espera o GitHub compilar\n(uns 10 minutos na primeira vez, menos depois).", web_repo_name(proj->name).c_str());
+        const std::string site = proj->ini.get("web_site", ""), zip = proj->ini.get("web_zip", ""), wrepo = proj->ini.get("web_repositorio", "");
+        const bool has_site = !site.empty() && plat::file_exists(plat::join(site, "index.html"));
+        ImGui::BeginDisabled(!has_site);
+        if (ui::icon_button(ui::IC_PLAY, "Testar no navegador", ImVec2(-1, 0))) test_web();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Abre o jogo no seu navegador, servido por este computador (%s).\nAbrir o index.html direto do disco não funciona nos navegadores.", web_url.empty() ? "endereço 127.0.0.1" : web_url.c_str());
+        ImGui::EndDisabled();
+        if (!zip.empty() && plat::file_exists(zip)) {
+            if (ui::icon_button(ui::IC_FOLDER, "Abrir a pasta com o .zip (itch.io)", ImVec2(-1, 0))) plat::open_in_explorer(plat::parent(zip));
+            ImGui::TextColored(COL_DIM, "Para publicar no itch.io: crie um projeto do tipo HTML, envie o .zip e");
+            ImGui::TextColored(COL_DIM, "marque \"This file will be played in the browser\". Só publique jogos que você pode distribuir.");
+        }
+        if (ImGui::Button("Só criar o projeto web", ImVec2(-1, 0))) run_web(false);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cria a pasta do projeto (para compilar com o Emscripten no seu computador: web/build.sh).");
+        if (!wrepo.empty() && ImGui::SmallButton("Ver o repositório da versão web no GitHub")) plat::open_url(wrepo);
     }
     if (ImGui::Button("Abrir pasta do executável", ImVec2(-1, 0))) plat::open_in_explorer(proj->path("build"));
     if (ImGui::Button("Gerar pacote de diagnóstico (.zip)", ImVec2(-1, 0))) make_diagnostics();
@@ -2437,6 +2518,19 @@ static int cli_convert(App& app, const std::string& rom, int dframes, int vframe
             say("APK: " + r.apk);
         }
     }
+    if (do_export && app.export_web) {
+        std::string out;
+        if (!p.make_web_project(app.games_root(), app.tc, log, err, out)) { say("ERRO: " + err); return 10; }
+        say("WEB: " + out);
+        if (app.export_web_build) {
+            const char* tk = getenv("NB_GITHUB_TOKEN");
+            if (!tk || !*tk) { say("ERRO: defina NB_GITHUB_TOKEN com a chave do GitHub"); return 11; }
+            ApkResult r;
+            if (!build_web_on_github(out, tk, web_repo_name(p.name), plat::join(app.games_root(), "Web"), plat::join(out, "site"), log, r, err)) { say("ERRO: " + err); return 11; }
+            say("SITE: " + r.site);
+            say("ZIP: " + r.apk);
+        }
+    }
     if (do_export && app.export_windows) {
         Toolchain w; std::string out;
         if (!w.detect_cross_windows(app.tc, app.user_dir)) { say("ERRO: " + w.problem); return 7; }
@@ -2490,6 +2584,8 @@ int main(int argc_, char** argv_) {
                 if (!strcmp(argv[k], "--windows")) { ex = true; app.export_windows = true; }
                 if (!strcmp(argv[k], "--android")) { ex = true; app.export_android = true; }
                 if (!strcmp(argv[k], "--apk-github")) { ex = true; app.export_android = true; app.export_apk = true; }
+                if (!strcmp(argv[k], "--web")) { ex = true; app.export_web = true; }
+                if (!strcmp(argv[k], "--web-github")) { ex = true; app.export_web = true; app.export_web_build = true; }
                 if (!strcmp(argv[k], "--projects") && k + 1 < argc) app.prefs.set("pasta_projetos", argv[k + 1]);
                 if (!strcmp(argv[k], "--games") && k + 1 < argc) app.prefs.set("pasta_jogos", argv[k + 1]);
             }
