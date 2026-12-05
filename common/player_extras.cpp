@@ -1189,3 +1189,157 @@ void GamePlayer::draw_link_section(float uis) {
     else if (p >= 0) ImGui::TextDisabled("Conexão boa para o cabo link.");
     if (ImGui::Button("Desconectar o cabo")) { netlink.close(); m.link = nullptr; }
 }
+
+// ================================================================== exclusive to native code
+// ---- "Sem lentidão" ---------------------------------------------------------------------------
+// Automatic: a game that normally waits for the screen (HALT) every frame and then misses a frame
+// was slowing down; it gets the faster processor for a while (1.5 s after the last slow frame).
+// Games that never wait (they poll the screen in a loop) are left alone unless the player asks.
+void GamePlayer::boost_before_frame() {
+    const std::string mode = fidelity() ? "desligado" : cfg.get("sem_lentidao", "auto");
+    int k = 1;
+    if (mode == "2x") k = 2;
+    else if (mode == "4x") k = 4;
+    else if (mode == "auto") k = boost_hold > 0 ? 2 : 1;
+    m.cpu_boost = k;
+    m.boost_vblank_only = false;
+}
+
+void GamePlayer::boost_after_frame() {
+    if (m.frame_waited) frames_since_wait = 0;
+    else if (frames_since_wait < (1 << 20)) frames_since_wait++;
+    // slow frame: no wait in it, though the game waited a moment ago
+    const bool slow = !m.frame_waited && frames_since_wait > 0 && frames_since_wait < 300;
+    if (slow) boost_hold = 90;
+    else if (boost_hold > 0) boost_hold--;
+    if (m.cpu_boost > 1) boost_frames++;
+}
+
+// ---- "Raio-X" ---------------------------------------------------------------------------------
+void GamePlayer::xray_load_names(const std::string& csv_path) {
+    xray.names_tried = true;
+    xray.fns.clear();
+    std::string t;
+    if (!plat::read_text(csv_path, t)) return;
+    size_t p = 0;
+    bool header = true;
+    while (p < t.size()) {
+        size_t e = t.find('\n', p);
+        if (e == std::string::npos) e = t.size();
+        std::string line = t.substr(p, e - p);
+        p = e + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (header) { header = false; continue; }
+        // nome;banco;endereco;...
+        size_t a = line.find(';'), b = a == std::string::npos ? a : line.find(';', a + 1), c = b == std::string::npos ? b : line.find(';', b + 1);
+        if (c == std::string::npos) continue;
+        const u32 bank = (u32)strtoul(line.substr(a + 1, b - a - 1).c_str(), nullptr, 16);
+        const u32 addr = (u32)strtoul(line.substr(b + 1, c - b - 1).c_str(), nullptr, 16);
+        xray.fns.push_back({(bank << 16) | addr, line.substr(0, a)});
+    }
+    std::sort(xray.fns.begin(), xray.fns.end());
+}
+
+u32 GamePlayer::xray_fn_of(u32 s) const {
+    if (s == Machine::PROF_WAIT) return s;
+    const u32 bank = s >> 16, pc = s & 0xFFFF;
+    if (bank == 0xFF) return 0xFF0000u | (pc & 0xFF00);            // code in RAM: by 256-byte block
+    // the function that starts at or before the address, in the same bank (and the same half of the map)
+    auto it = std::upper_bound(xray.fns.begin(), xray.fns.end(), std::make_pair(s, std::string("\xff")));
+    if (it != xray.fns.begin()) {
+        --it;
+        const u32 fb = it->first >> 16, fa = it->first & 0xFFFF;
+        if (fb == bank && (fa < 0x4000) == (pc < 0x4000) && pc - fa < 0x1000) return it->first;
+    }
+    return (bank << 16) | (pc & 0xFFC0);                          // unknown: by 64-byte block
+}
+
+std::string GamePlayer::xray_name(u32 key) const {
+    if (key == Machine::PROF_WAIT) return "Esperando a tela (parado)";
+    char b[48];
+    if ((key >> 16) == 0xFF) { snprintf(b, sizeof b, "Código na RAM %04X", key & 0xFFFF); return b; }
+    auto it = std::lower_bound(xray.fns.begin(), xray.fns.end(), std::make_pair(key, std::string()));
+    if (it != xray.fns.end() && it->first == key) return it->second;
+    snprintf(b, sizeof b, "Trecho %02X:%04X", key >> 16, key & 0xFFFF);
+    return b;
+}
+
+void GamePlayer::xray_collect() {
+    const bool want = xray.wanted || (!fidelity() && cfg.getb("raio_x", false));
+    m.prof = want ? &xray.samples : nullptr;
+    if (!want) { xray.samples.clear(); return; }
+    if (!xray.names_tried) xray_load_names(plat::join(base_dir, "config/funcoes.csv"));
+    // older samples fade (about 2 seconds of memory)
+    const float k = 0.93f;
+    for (auto it = xray.heat.begin(); it != xray.heat.end();) { it->second *= k; if (it->second < 0.01f) it = xray.heat.erase(it); else ++it; }
+    xray.wait *= k; xray.native_t *= k; xray.emu_t *= k; xray.total *= k;
+    for (u32 s : xray.samples) {
+        xray.total += 1;
+        if (s == Machine::PROF_WAIT) { xray.wait += 1; continue; }
+        const u32 bank = s >> 16, pc = s & 0xFFFF;
+        bool nat = false;
+        if (native) nat = bank == 0xFF ? native->find(-1, (u16)pc) != nullptr : native->find((int)bank, (u16)pc) != nullptr;
+        (nat ? xray.native_t : xray.emu_t) += 1;
+        xray.heat[xray_fn_of(s)] += 1;
+    }
+    xray.samples.clear();
+}
+
+// the overlay: where the processor is, right now, by function of the game
+void GamePlayer::draw_xray_overlay(const SDL_Rect& area) {
+    if (fidelity() || !cfg.getb("raio_x", false) || menu_open || start_screen) return;
+    if (xray.total < 1) return;
+    const float uis = std::max(100, std::min(NB_UI_MAX, cfg.geti("escala_interface", 100))) / 100.f;
+    ImGui::PushFont(nullptr, ui::base_size * uis * 0.9f);
+    const float fh = ImGui::GetFontSize(), w = fh * 19;
+    ImGui::SetNextWindowPos(ImVec2((float)(area.x + area.w) - w - fh * 0.6f, (float)area.y + fh * 0.6f));
+    ImGui::SetNextWindowSize(ImVec2(w, 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(16, 18, 26, 215));        // (dark in any theme: readable over the game)
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(235, 238, 245, 255));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, IM_COL32(150, 155, 170, 255));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(255, 255, 255, 40));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, fh * 0.5f);
+    ImGui::Begin("##raio_x", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::PopStyleVar();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    {
+        const float fs = std::max(8.f, std::round(fh * 0.9f / 8.f) * 8.f);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        dl->AddText(ui::font_pixel, fs, p, ui::accent(3), "RAIO-X");
+        ImGui::Dummy(ImVec2(1, fs + fh * 0.2f));
+    }
+    // the time split: native / emulated / waiting
+    const float busy = std::max(1e-3f, xray.native_t + xray.emu_t), all = std::max(1e-3f, xray.total);
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float bw = ImGui::GetContentRegionAvail().x, bh = fh * 0.55f;
+        const float a = xray.native_t / all, b = xray.emu_t / all;
+        dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), IM_COL32(60, 60, 70, 255), bh / 2);
+        dl->AddRectFilled(p, ImVec2(p.x + bw * a, p.y + bh), IM_COL32(60, 190, 110, 255), bh / 2);
+        if (b > 0.002f) dl->AddRectFilled(ImVec2(p.x + bw * a, p.y), ImVec2(p.x + bw * (a + b), p.y + bh), IM_COL32(230, 160, 40, 255));
+        ImGui::Dummy(ImVec2(bw, bh + fh * 0.15f));
+        ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.55f, 1), "Nativo %.0f%%", 100 * xray.native_t / all);
+        ImGui::SameLine(); ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.3f, 1), "Emulado %.0f%%", 100 * xray.emu_t / all);
+        ImGui::SameLine(); ImGui::TextDisabled("Parado %.0f%%", 100 * xray.wait / all);
+    }
+    // the functions that use the processor most
+    std::vector<std::pair<float, u32>> top;
+    for (auto& h : xray.heat) top.push_back({h.second, h.first});
+    std::sort(top.rbegin(), top.rend());
+    for (size_t i = 0; i < top.size() && i < 7; i++) {
+        const float share = top[i].first / busy;
+        if (share < 0.01f) break;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float bw = ImGui::GetContentRegionAvail().x;
+        dl->AddRectFilled(p, ImVec2(p.x + bw * std::min(1.f, share), p.y + ImGui::GetTextLineHeight()), (ui::accent((int)i) & 0x00FFFFFF) | 0x70000000, fh * 0.2f);
+        std::string nm = xray_name(top[i].second);
+        if (nm.size() > 26) nm = nm.substr(0, 25) + "…";
+        ImGui::Text(" %3.0f%%  %s", 100 * share, nm.c_str());
+    }
+    if (boost_frames) ImGui::TextDisabled("Lentidão evitada: %llu quadros", (unsigned long long)boost_frames);
+    if (m.cpu_boost > 1) ImGui::TextColored(ImVec4(0.5f, 0.8f, 1, 1), "Processador %dx agora", m.cpu_boost);
+    ImGui::End();
+    ImGui::PopStyleColor(4);
+    ImGui::PopFont();
+}

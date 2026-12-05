@@ -625,7 +625,9 @@ void GamePlayer::update() {
     if (frames == 0) { ui::idle(1); return; }
     for (int i = 0; i < frames; i++) {
         if (m.dbg_bp && m.dbg_hit) break;                 // debugger stopped on a breakpoint
+        boost_before_frame();
         m.run_frame(native);
+        boost_after_frame();
         if (m.dbg_hit) { paused = true; notify("Parado no ponto de parada"); break; }
         if (!fidelity()) for (auto& c : cheats) wr(m, c.addr, c.val);
         if (m.widescreen && !going_fast && !fidelity() && cfg.getb("cenario_frente", true)) scout.step(m, 2);
@@ -643,6 +645,7 @@ void GamePlayer::update() {
         if (SDL_GetTicks() - scenery_saved > 180000) { scenery_saved = SDL_GetTicks(); scenery_save(); }   // (so a crash or power cut keeps it)
     }
     frame_ready = true;
+    xray_collect();
     if (music_out.playing()) music_out.mix(m.apu->out);
     if (wav.on() && !going_fast) wav.add(m.apu->out.data(), m.apu->out.size());
     if (video.on()) video.add_audio(m.apu->out.data(), m.apu->out.size());
@@ -1030,6 +1033,20 @@ void GamePlayer::render_game(SDL_Renderer* r, const SDL_Rect& area) {
         SDL_UpdateTexture(tex, nullptr, px, vs.w * 4);
         frame_ready = false;
         amb_dirty = true;
+        // movimento suave: this frame's scroll per line (and the previous frame's) for the in-between pictures
+        memcpy(ms_scx[0], ms_scx[1], 144); memcpy(ms_scy[0], ms_scy[1], 144); memcpy(ms_wx[0], ms_wx[1], 144);
+        memcpy(ms_scx[1], m.wline_scx, 144); memcpy(ms_scy[1], m.wline_scy, 144); memcpy(ms_wx[1], m.wline_wx, 144);
+        ms_valid = (m.io[0x40] & 0x80) != 0;
+        ms_t_new = (double)SDL_GetPerformanceCounter() / SDL_GetPerformanceFrequency();
+    }
+    {   // the display's refresh rate (checked every few seconds: the window may move to another monitor)
+        static Uint32 last = 0;
+        if (!last || SDL_GetTicks() - last > 3000) {
+            last = SDL_GetTicks();
+            SDL_Window* w = SDL_RenderGetWindow(r);
+            SDL_DisplayMode dm;
+            if (w && SDL_GetCurrentDisplayMode(std::max(0, SDL_GetWindowDisplayIndex(w)), &dm) == 0 && dm.refresh_rate > 0) ms_refresh = dm.refresh_rate;
+        }
     }
     std::string mode = fid ? "inteira" : cfg.get("escala", "inteira");
     const std::string sides = fid || con.on ? "preto" : cfg.get("fundo_laterais", "desfocado");   // (the console is the frame)
@@ -1116,7 +1133,48 @@ void GamePlayer::render_game(SDL_Renderer* r, const SDL_Rect& area) {
         }
     }
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-    if (!drawn) SDL_RenderCopy(r, tex, &src, &dst);
+    if (!drawn) {
+        SDL_RenderCopy(r, tex, &src, &dst);
+        // movimento suave: between two frames of the game, the scrolling picture is drawn where the camera
+        // is at this instant (each line moved by its share of the scroll; status bars and windows stay)
+        if (smooth_motion_on() && ms_valid && !vs.extended && vs.base_h == 144 && (vs.base_w == 160 || vs.base_w == Machine::WIDE_W) && !paused && !menu_open) {
+            const double now = (double)SDL_GetPerformanceCounter() / SDL_GetPerformanceFrequency();
+            float t = (float)std::max(0.0, std::min(1.0, (now - ms_t_new) * 59.7275));
+            if (const char* ft = getenv("NB_TESTE_FASE")) t = (float)atof(ft);     // (tests: a fixed instant between two frames)
+            if (t < 0.999f) {
+                const float rx = (float)tex_w / vs.base_w, ry = (float)tex_h / 144.f;
+                const float kx = (float)dst.w / src.w, ky = (float)dst.h / src.h;
+                const int gx0 = vs.base_w == Machine::WIDE_W ? Machine::WIDE_X0 : 0;
+                SDL_RenderSetClipRect(r, &dst);
+                int y = 0;
+                while (y < 144) {
+                    auto delta = [&](int yy, int& dx, int& dy, int& cut) {
+                        dx = (int)(s8)(u8)(ms_scx[1][yy] - ms_scx[0][yy]);
+                        dy = (int)(s8)(u8)(ms_scy[1][yy] - ms_scy[0][yy]);
+                        if (std::abs(dx) > 8 || std::abs(dy) > 8) dx = dy = 0;          // a cut, not a movement
+                        cut = ms_wx[1][yy] == 255 ? 160 : std::max(0, ms_wx[1][yy] - 7);   // the window does not scroll
+                        if (cut <= 0) dx = dy = 0;
+                    };
+                    int dx, dy, cut;
+                    delta(y, dx, dy, cut);
+                    int y2 = y + 1, ndx, ndy, ncut;
+                    while (y2 < 144) { delta(y2, ndx, ndy, ncut); if (ndx != dx || ndy != dy || ncut != cut) break; y2++; }
+                    if (dx || dy) {
+                        // the strip of lines [y, y2), columns left of the window, in texture coordinates
+                        SDL_Rect sr{(int)(gx0 * rx), (int)(y * ry), (int)(cut * rx), (int)((y2 - y) * ry)};
+                        if (gx0 && cut == 160) { sr.x = 0; sr.w = tex_w; }                // widescreen: the whole width moves
+                        SDL_Rect is;
+                        if (SDL_IntersectRect(&sr, &src, &is)) {
+                            SDL_FRect df{dst.x + (is.x - src.x) * kx + (1 - t) * dx * rx * kx, dst.y + (is.y - src.y) * ky + (1 - t) * dy * ry * ky, is.w * kx, is.h * ky};
+                            SDL_RenderCopyF(r, tex, &is, &df);
+                        }
+                    }
+                    y = y2;
+                }
+                SDL_RenderSetClipRect(r, nullptr);
+            }
+        }
+    }
     shown_src = src;
     if (!fid && cfg.geti("brilho", 0) > 0 && vs.base_px && !vs.extended) render_bloom(r, dst);
 }
@@ -1129,6 +1187,7 @@ void GamePlayer::draw_overlay(const SDL_Rect& area) {
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     draw_touch(ImGui::GetBackgroundDrawList());
     draw_touch_editor(area);
+    draw_xray_overlay(area);
     // achievement toasts (top right, stacked)
     Uint32 now_t = SDL_GetTicks();
     toasts.erase(std::remove_if(toasts.begin(), toasts.end(), [&](const Toast& t) { return now_t > t.until; }), toasts.end());
@@ -1409,6 +1468,31 @@ void GamePlayer::draw_menu_content(float uis, bool fid) {
             ImGui::SameLine();
             if (ImGui::Button("Reiniciar", ImVec2(bwd, 0))) { reset(); menu_open = false; }
             if (!in_studio) { ImGui::SameLine(); if (ImGui::Button("Tela inicial", ImVec2(bwd, 0))) { save_state(0); start_screen = true; menu_open = false; } }
+            }
+            {   // only possible because the game is native code
+                ui::subsection(ui::IC_CONVERT, "Exclusivo da versão nativa");
+                static const char* sl_ids[] = {"desligado", "auto", "2x", "4x"};
+                static const char* sl_names[] = {"Desligado (como o original)", "Automático: acelera quando o jogo fica lento", "Processador 2x sempre", "Processador 4x sempre"};
+                ImGui::SetNextItemWidth(std::min(380.f * uis, ImGui::GetContentRegionAvail().x * 0.6f));
+                ImGui::BeginDisabled(fid);
+                combo_setting(cfg, "Sem lentidão", "sem_lentidao", sl_ids, sl_names, 4, "auto");
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Onde o Game Boy original não dava conta e o jogo ficava lento, o processador\nganha mais tempo (o código nativo tem força de sobra). Vídeo, som e relógio continuam no ritmo certo.");
+                if (boost_frames) ImGui::TextDisabled("Lentidão evitada nesta sessão: %llu quadros%s", (unsigned long long)boost_frames, m.cpu_boost > 1 ? " (acelerando agora)" : "");
+#ifndef NB_MOBILE
+                static const char* ms_ids[] = {"auto", "ligado", "desligado"};
+                static const char* ms_names[] = {"Automático (telas de 90 Hz ou mais)", "Ligado", "Desligado"};
+                ImGui::SetNextItemWidth(std::min(380.f * uis, ImGui::GetContentRegionAvail().x * 0.6f));
+                ImGui::BeginDisabled(fid);
+                combo_setting(cfg, "Movimento suave (120/144 Hz)", "movimento_suave", ms_ids, ms_names, 3, "auto");
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Em monitores rápidos, a rolagem da tela é desenhada também entre os quadros do jogo:\no movimento fica liso em vez de dar trancos.");
+                ImGui::TextDisabled("Sua tela: %d Hz%s", ms_refresh, smooth_motion_on() ? " · movimento suave ativo" : "");
+#endif
+                bool rx = cfg.getb("raio_x", false);
+                ImGui::BeginDisabled(fid);
+                if (ui::check("Mostrar o Raio-X do código (onde o processador passa o tempo)", &rx)) { cfg.set("raio_x", rx ? "1" : "0"); cfg.save(); }
+                ImGui::EndDisabled();
             }
             draw_timeline_section();
             draw_states_section();
@@ -2071,4 +2155,12 @@ void GamePlayer::draw_menu_phone(const SDL_Rect& area, float uis) {
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopFont();
+}
+
+bool GamePlayer::smooth_motion_on() const {
+    if (fidelity() || in_studio) return false;
+    const std::string mode = cfg.get("movimento_suave", "auto");
+    if (mode == "ligado") return true;
+    if (mode == "auto") return ms_refresh >= 90;
+    return false;
 }

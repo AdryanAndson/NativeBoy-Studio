@@ -204,6 +204,33 @@ struct GamePlayer {
     void render(SDL_Renderer* r, const SDL_Rect& area);
     void draw_menu(const SDL_Rect& area);
     void draw_overlay(const SDL_Rect& area);
+    // ---- exclusive to native code ------------------------------------------------------------
+    // "Sem lentidão": a faster processor where the original slowed down (see Machine::cpu_boost)
+    int boost_hold = 0;                      // automatic mode: frames left with the faster processor
+    int frames_since_wait = 1 << 20;         // frames since the game last waited for the screen (HALT)
+    uint64_t boost_frames = 0;                    // frames that got the faster processor (slowdown avoided)
+    void boost_before_frame();
+    void boost_after_frame();
+    // "Raio-X": where the processor spends its time, by function of the game (names from funcoes.csv)
+    struct Xray {
+        std::vector<uint32_t> samples;            // filled by the machine (Machine::prof)
+        std::vector<std::pair<uint32_t, std::string>> fns;   // (bank << 16 | address, name), sorted
+        bool names_tried = false;
+        std::map<uint32_t, float> heat;           // function key -> share of time (decaying)
+        float wait = 0, native_t = 0, emu_t = 0, total = 0;
+        bool wanted = false;                 // someone is looking (the Studio's panel or the overlay)
+    } xray;
+    void xray_load_names(const std::string& csv_path);
+    void xray_collect();                     // after the frames of an update: samples -> heat
+    std::string xray_name(uint32_t key) const;
+    uint32_t xray_fn_of(uint32_t sample) const;        // the function a sample belongs to
+    void draw_xray_overlay(const SDL_Rect& area);
+    // "Movimento suave": scrolling drawn between the game's frames on fast screens (120/144 Hz)
+    uint8_t ms_scx[2][144] = {}, ms_scy[2][144] = {}, ms_wx[2][144] = {};
+    bool ms_valid = false;
+    double ms_t_new = 0;                     // when the newest frame reached the screen (seconds)
+    int ms_refresh = 60;                     // the display's refresh rate
+    bool smooth_motion_on() const;
 
     // ---- console look: the window becomes a handheld drawn in the classic (GB) or Color (GBC) style
     struct ConsoleLayout {

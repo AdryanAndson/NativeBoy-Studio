@@ -25,7 +25,7 @@
 #include <map>
 #include <memory>
 
-#define NB_VERSION "1.21.0"
+#define NB_VERSION "1.22.0"
 #ifdef _WIN32
 #define NB_PLAT "Windows x64"
 #define NB_TOOLCHAIN "GCC (w64devkit, incluído)"
@@ -168,6 +168,7 @@ struct App {
     int sel_func = -1;
     bool code_c = false;      // functions view: pseudo-C instead of assembly
     bool show_dbg = false;    // debugger window while playing
+    bool show_xray = false;   // Raio-X window while playing
     StudioMsg studio_msg() {
         StudioMsg m;
         m.notify = [this](const std::string& s) { notify(s); };
@@ -1116,6 +1117,9 @@ void App::draw_play(const SDL_Rect&) {
     else { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.15f, 0.15f, 1)); ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1)); if (ImGui::Button("Parar gravação")) stop_vgm(); ImGui::PopStyleColor(2); }
     ImGui::SameLine();
     if (ui::icon_button(ui::IC_BUG, show_dbg ? "Fechar depurador" : "Depurador")) show_dbg = !show_dbg;
+    ImGui::SameLine();
+    if (proj && ui::icon_button(ui::IC_EYE, show_xray ? "Fechar Raio-X" : "Raio-X")) show_xray = !show_xray;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Onde o processador passa o tempo, por função do jogo: nomes, notas, o C++ gerado e pontos de parada.");
     ImGui::SameLine();
     if (dumping) ImGui::TextColored(COL_INFO, "Tiles para HD: %zu", dumper.tiles.size());
     else {
@@ -2435,6 +2439,8 @@ void App::frame() {
     ImGui::PopStyleVar();
     ImGui::End();
     if (playing && player) { player->draw_menu(play_area); player->draw_overlay(play_area); }
+    if (playing && show_xray && player && proj) draw_xray(*player, *proj, &show_xray, &show_dbg);
+    else if (player) player->xray.wanted = false;
     if (playing && show_dbg && player) draw_debugger(*player, &show_dbg);
     if (player && player->want_quit) { close_player(); screen = SC_HOME; }
     SDL_Rect area = play_area;

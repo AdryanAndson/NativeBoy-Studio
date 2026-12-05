@@ -1,5 +1,6 @@
 // A NativeBoy project: one ROM plus everything recovered/generated from it.
 #pragma once
+#include <map>
 #include "../common/settings.h"
 #include "../recomp/analysis.h"
 #include "toolchain.h"
@@ -28,6 +29,11 @@ struct Report {
 bool write_zip(const std::string& path, const std::vector<std::pair<std::string, std::string>>& files);
 
 struct Project {
+    // names given to functions in the Studio's Raio-X (analise/nomes_usuario.sym), key "BB:AAAA"
+    std::map<std::string, std::string> user_function_names() const;
+    void set_user_function_name(int bank, int addr, const std::string& name);
+    std::map<std::string, std::string> user_function_notes() const;      // notes, key "BB:AAAA"
+    void set_user_function_note(int bank, int addr, const std::string& note);
     std::string dir, name, exe_name;
     Settings ini;
     std::vector<gb::u8> rom;          // working ROM (may contain the user's modifications)

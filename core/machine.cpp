@@ -119,6 +119,7 @@ void Machine::reset() {
     else { a = 0x01; f = 0xB0; b = 0x00; c = 0x13; d = 0x00; e = 0xD8; h = 0x01; l = 0x4D; }
     sp = 0xFFFE; pc = 0x0100;
     ime = false; ei_delay = 0; halted = false; ev = false; locked = false; halt_bug = false;
+    memset(wline_wx, 255, sizeof wline_wx); boost_acc = 0;
     ie = 0; iflag = 0x01;
     div = 0xABCC;
     dot = 0; ly = 0; mode = 2; stat_line = false; win_line = 0; lcd_off_dots = 0;
@@ -498,11 +499,13 @@ void Machine::schedule() {
     }
     // keep the audio and RTC reasonably fresh even in long quiet stretches
     if (ev_at > cycles + 8192) ev_at = cycles + 8192;
+    if (GB_UNLIKELY(prof != nullptr) && prof_next < ev_at) ev_at = std::max(prof_next, cycles + 4);
     next_event = ev_at;
 }
 
 void Machine::slow_tick() {
     sync();
+    if (GB_UNLIKELY(prof != nullptr) && cycles >= prof_next) { prof_next = cycles + prof_period; prof_want = true; ev = true; }
     if (ei_delay && --ei_delay == 0) ime = true;
     if (frame_done || (ime && (ie & iflag & 0x1F))) ev = true;
     schedule();
@@ -631,17 +634,24 @@ void Machine::note_missing(int bank, u16 pcv) {
 
 void Machine::run_frame(NativeResolver* native) {
     frame_done = false;
+    frame_waited = false;
     while (!frame_done) {
-        if (GB_UNLIKELY(locked)) { tick(4); continue; }
+        if (GB_UNLIKELY(locked)) { tick_raw(4); continue; }
         if (halted) {
             if (ie & iflag & 0x1F) halted = false;
             else {
+                frame_waited = true;
+                if (GB_UNLIKELY(prof_want)) { prof_want = false; prof->push_back(PROF_WAIT); }
                 u64 gap = next_event > cycles ? next_event - cycles : 4;
                 gap = (gap + 3) & ~3ULL;
                 if (gap > (1u << 20)) gap = 1u << 20;
-                tick((int)gap);
+                tick_raw((int)gap);
                 continue;
             }
+        }
+        if (GB_UNLIKELY(prof_want)) {       // Raio-X: where the processor is right now
+            prof_want = false;
+            prof->push_back(pc < 0x8000 ? ((u32)(pc < 0x4000 ? cart.rom_bank0 : cart.rom_bank) << 16) | pc : (0xFFu << 16) | pc);
         }
         if (ime && (ie & iflag & 0x1F)) { service_irq(); continue; }
         if (GB_UNLIKELY(dbg_bp != nullptr)) {
@@ -683,6 +693,7 @@ void Machine::run_frame(NativeResolver* native) {
         interp_step(*this);
     }
     frames++;
+    if (!frame_waited) lag_frames++;
 }
 
 // ------------------------------------------------------------- widescreen scenery memory
@@ -1097,6 +1108,7 @@ void Machine::ppu_catch_up() {
 
 void Machine::ppu_line_end() {
     if (line_x < 160) ppu_render_range(line_x, 160);
+    if (ly < 144) wline_wx[ly] = line_win_used ? io[0x4B] : 255;
     line_x = 160;
     if (widescreen) {
         // columns of the map the game did not refresh together with the visible ones usually hold

@@ -19,6 +19,8 @@ void draw_music_tab(Project& p, const StudioMsg& msg);
 void draw_icon_tab(Project& p, const StudioMsg& msg);
 void draw_achievements_editor(Project& p, const StudioMsg& msg);
 void draw_debugger(GamePlayer& pl, bool* open);
+// Raio-X: where the processor spends its time, by function; names, notes, C++ and breakpoints
+void draw_xray(GamePlayer& pl, Project& p, bool* open, bool* open_debugger);
 // Game library (exported games in "Meus Jogos") and launchers
 void draw_library(const std::string& games_root, const StudioMsg& msg);
 bool make_game_shortcuts(const std::string& game_dir, bool desktop, bool start_menu, std::string& err);

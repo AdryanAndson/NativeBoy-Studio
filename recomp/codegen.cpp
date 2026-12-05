@@ -183,6 +183,12 @@ bool generate_cpp(const Analysis& a, const std::string& out, const CodegenOption
                 if (a.fl[off] & (AF_CALL | AF_ENTRY)) {   // readable function names in the generated C++
                     auto sy = a.sym.rom.find(off);
                     o << "  // ---- " << (sy != a.sym.rom.end() ? sy->second : label_or_func(a, off)) << " ----\n";
+                    auto cm = opt.comments.find(off);
+                    if (cm != opt.comments.end()) {      // the player's note, one line per line of the note
+                        std::string t = cm->second; size_t q = 0;
+                        for (auto& ch : t) if (ch == '\\' || ch == '\r') ch = '/';    // (a "\" at the end would join the next line of C++)
+                        while (q <= t.size()) { size_t e = t.find('\n', q); if (e == std::string::npos) e = t.size(); o << "  // " << t.substr(q, e - q) << "\n"; q = e + 1; }
+                    }
                 }
                 emit_instr(o, c, ad, bytes, fall, hk == hookmap.end() ? std::string() : hk->second);
                 res.n_instr++;

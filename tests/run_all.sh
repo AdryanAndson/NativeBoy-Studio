@@ -166,6 +166,11 @@ if [ -x "$N/build/host/exttest" ] && [ -f "$N/tests/roms/vscroll_test.gb" ]; the
   else ko "Ultrawide e expansão vertical" "h: $eh / v: $ev"; fi
 fi
 # Run-ahead: one frame less input lag, and the game itself (state, sound, scenery memory) exactly the same
+if [ -x "$N/build/host/boosttest" ]; then
+  o=$("$N/build/host/boosttest" 2>&1)
+  if echo "$o" | grep -q "LENTIDAO OK"; then ok "Sem lentidão (processador mais rápido) e Raio-X" "$(echo "$o" | head -3 | tr '\n' ' ')"
+  else ko "Sem lentidão (processador mais rápido) e Raio-X" "$(echo "$o" | tr '\n' ' ' | cut -c1-200)"; fi
+fi
 if [ -x "$N/build/host/lagtest" ] && [ -f "$N/tests/roms/lag_test.gb" ]; then
   l1=$("$N/build/host/lagtest" "$N/tests/roms/lag_test.gb" "$N/tests/roms/scroll_test.gb")
   l2=""; [ -f "$R/ucity13.gbc" ] && l2=$("$N/build/host/lagtest" "$N/tests/roms/lag_test.gb" "$R/ucity13.gbc")
@@ -352,6 +357,21 @@ if [ -x "$N/build/host/apktest" ] && [ -n "$PP" ] && [ -x "$PP/NativeBoyStudio" 
     ok "APK pelo GitHub (servidor de teste)" "projeto Android de $(find "$AP" -type f | wc -l) arquivos; repositório privado; 2º envio só o arquivo alterado; APK baixado"
   else ko "APK pelo GitHub" "$(tail -3 "$T/apk.log" "$T/conv.log" 2>/dev/null | tr '\n' ' ')"; fi
   kill $FG 2>/dev/null
+  rm -rf "$T"
+fi
+# 4d. Raio-X: names and notes given to functions go into the generated C++, funcoes.csv and the exported game
+if [ -n "$PP" ] && [ -x "$PP/NativeBoyStudio" ] && [ -f "$N/tests/roms/scroll_test.gb" ]; then
+  T=$(mktemp -d)
+  HOME="$T/home" XDG_DATA_HOME= "$PP/NativeBoyStudio" --convert "$N/tests/roms/scroll_test.gb" --frames 200 --projects "$T/p" --games "$T/j" > "$T/c1.log" 2>&1
+  P="$T/p/Scroll_test"
+  if [ -d "$P/analise" ]; then
+    printf "00:021C Desenha_Colunas\n" > "$P/analise/nomes_usuario.sym"
+    printf '00:021C Copia as colunas novas\\nquando a tela rola\n' > "$P/analise/comentarios.txt"
+    HOME="$T/home" XDG_DATA_HOME= "$PP/NativeBoyStudio" --convert "$N/tests/roms/scroll_test.gb" --export --frames 200 --projects "$T/p" --games "$T/j" > "$T/c2.log" 2>&1
+  fi
+  if grep -q "// ---- Desenha_Colunas ----" "$P/src/bank_00.cpp" 2>/dev/null && grep -q "// quando a tela rola" "$P/src/bank_00.cpp" && grep -q "^Desenha_Colunas;00;021C" "$T/j/Scroll_test/config/funcoes.csv" 2>/dev/null; then
+    ok "Raio-X: nomes e notas das funções" "o nome e a nota entram no C++ gerado, na lista de funções e no jogo exportado"
+  else ko "Raio-X: nomes e notas das funções" "$(tail -2 "$T/c2.log" 2>/dev/null | tr '\n' ' ')"; fi
   rm -rf "$T"
 fi
 # 4c. Browser version on GitHub: web project + upload/compile/download of the page against the fake GitHub

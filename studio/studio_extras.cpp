@@ -482,8 +482,10 @@ void draw_achievements_editor(Project& p, const StudioMsg& msg) {
 }
 
 // ================================================================== debugger
+static std::vector<u8> g_dbg_bp(65536, 0);      // breakpoints (the debugger's, also set from the Raio-X)
+
 void draw_debugger(GamePlayer& pl, bool* open) {
-    static std::vector<u8> bp(65536, 0);
+    std::vector<u8>& bp = g_dbg_bp;
     static char bpbuf[8] = "", memaddr[8] = "C000";
     static SDL_Texture* vtex = nullptr;
     Machine& m = pl.m;
@@ -1516,4 +1518,147 @@ void draw_mod_assistant(Project& p, const StudioMsg& msg, std::string& goto_tab)
 
     recipe("Compartilhar o que você mudou", "Em \"Patches e mods\" você cria um mod com todas as alterações da ROM, para aplicar em outro computador.");
     if (ImGui::Button("Abrir Patches e mods")) goto_tab = "Patches e mods";
+}
+
+// ================================================================== Raio-X of the native code
+// Where the processor spends its time, by function of the game (the profile is taken while you play),
+// the function's names and notes (used in the next conversion), its C++ and a breakpoint.
+namespace {
+struct XrayUi {
+    std::string proj_dir;
+    u32 sel = 0xFFFFFFFFu;
+    char name[96] = "", note[1024] = "";
+    std::string code;                       // the selected function's C++
+    std::map<std::string, std::string> names, notes;
+    bool frozen = false;
+    std::vector<std::pair<float, u32>> frozen_top;
+};
+XrayUi g_xr;
+
+// the C++ of one function: from its first instruction (label "L<address>") to the next function, in
+// src/bank_BB.cpp (the "// ---- name ----" line above it comes along)
+std::string function_cpp(const Project& p, int bank, int addr) {
+    char fn[32]; snprintf(fn, sizeof fn, "src/bank_%02X.cpp", bank);
+    std::string t;
+    if (!plat::read_text(p.path(fn), t)) return "(o código C++ ainda não foi gerado: converta o jogo)";
+    char lab[16]; snprintf(lab, sizeof lab, "\nL%04X: {", addr);
+    size_t a = t.find(lab);
+    if (a == std::string::npos) return "(esta função não está no C++ gerado: converta o jogo de novo)";
+    a++;
+    const size_t head = t.rfind("  // ---- ", a);
+    if (head != std::string::npos && t.find('\n', head) + 1 == a) a = head;
+    size_t b = std::min(t.find("  // ---- ", a + 12), t.find("\nbool ", a));
+    if (b == std::string::npos) b = t.size();
+    return t.substr(a, std::min<size_t>(b - a, 20000));
+}
+}
+
+void draw_xray(GamePlayer& pl, Project& p, bool* open, bool* open_debugger) {
+    ImGui::SetNextWindowSize(ImVec2(640, std::min(900.f, ImGui::GetMainViewport()->Size.y - 110)), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->Size.x - 660, 90), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Raio-X do código", open)) { ImGui::End(); pl.xray.wanted = *open; return; }
+    pl.xray.wanted = true;
+    if (g_xr.proj_dir != p.dir || !pl.xray.names_tried) {
+        g_xr = XrayUi();
+        g_xr.proj_dir = p.dir;
+        pl.xray_load_names(p.path("analise/funcoes.csv"));
+        g_xr.names = p.user_function_names();
+        g_xr.notes = p.user_function_notes();
+    }
+    auto key_str = [](u32 k) { char b[16]; snprintf(b, sizeof b, "%02X:%04X", k >> 16, k & 0xFFFF); return std::string(b); };
+    auto shown_name = [&](u32 k) { auto it = g_xr.names.find(key_str(k)); return it != g_xr.names.end() ? it->second : pl.xray_name(k); };
+    const auto& X = pl.xray;
+    const float all = std::max(1e-3f, X.total), busy = std::max(1e-3f, X.native_t + X.emu_t);
+    ImGui::TextWrapped("Enquanto você joga, o Raio-X olha mais de 60 vezes por quadro onde o processador está e mostra em quais funções do jogo ele passa o tempo.");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("Aqui no Studio o jogo roda emulado; no jogo exportado estas mesmas funções rodam como código nativo.");
+    ImGui::PopStyleColor();
+    {   // working / waiting split, and the frames where the original processor did not finish in time
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 q = ImGui::GetCursorScreenPos();
+        const float bw = ImGui::GetContentRegionAvail().x, bh = 10;
+        dl->AddRectFilled(q, ImVec2(q.x + bw, q.y + bh), IM_COL32(60, 60, 70, 255), 5);
+        dl->AddRectFilled(q, ImVec2(q.x + bw * (busy / all), q.y + bh), IM_COL32(230, 160, 40, 255), 5);
+        ImGui::Dummy(ImVec2(bw, bh + 2));
+        ImGui::TextWrapped("Trabalhando %.0f%%  ·  esperando a tela %.0f%%  ·  quadros em que o Game Boy original não deu conta (lentidão): %llu",
+                           100 * busy / all, 100 * X.wait / all, (unsigned long long)pl.m.lag_frames);
+    }
+    ImGui::Checkbox("Congelar a lista", &g_xr.frozen);
+    ImGui::SameLine(); ImGui::TextDisabled("(para clicar com calma)");
+    // the order changes at most every 1.5 s (rows do not jump under the mouse); the shares stay live
+    static Uint32 sorted_at = 0;
+    if (!g_xr.frozen && (g_xr.frozen_top.empty() || SDL_GetTicks() - sorted_at > 1500)) {
+        sorted_at = SDL_GetTicks();
+        g_xr.frozen_top.clear();
+        for (auto& h : X.heat) g_xr.frozen_top.push_back({h.second, h.first});
+        std::sort(g_xr.frozen_top.rbegin(), g_xr.frozen_top.rend());
+        if (g_xr.frozen_top.size() > 40) g_xr.frozen_top.resize(40);
+    }
+    std::vector<std::pair<float, u32>> top = g_xr.frozen_top;
+    if (!g_xr.frozen) for (auto& t : top) { auto it = X.heat.find(t.second); t.first = it != X.heat.end() ? it->second : 0.f; }
+    u32 clicked = 0xFFFFFFFFu;
+    if (ImGui::BeginTable("xr", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV, ImVec2(0, 230))) {
+        ImGui::TableSetupColumn("Tempo", ImGuiTableColumnFlags_WidthFixed, 110);
+        ImGui::TableSetupColumn("Função");
+        ImGui::TableSetupColumn("Banco:endereço", ImGuiTableColumnFlags_WidthFixed, 110);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+        for (auto& t : top) {
+            const float share = t.first / busy;
+            if (share < 0.002f) continue;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const ImVec2 q = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddRectFilled(q, ImVec2(q.x + 100 * std::min(1.f, share), q.y + ImGui::GetTextLineHeight()), IM_COL32(230, 160, 40, 110), 3);
+            ImGui::Text("%5.1f%%", 100 * share);
+            ImGui::TableNextColumn();
+            const std::string nm = shown_name(t.second);
+            if (ImGui::Selectable((nm + "##" + key_str(t.second)).c_str(), g_xr.sel == t.second, ImGuiSelectableFlags_SpanAllColumns)) clicked = t.second;
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", t.second == Machine::PROF_WAIT ? "-" : key_str(t.second).c_str());
+        }
+        ImGui::EndTable();
+    }
+    if (clicked != 0xFFFFFFFFu) {
+        g_xr.sel = clicked;
+        snprintf(g_xr.name, sizeof g_xr.name, "%s", shown_name(clicked).c_str());
+        auto it = g_xr.notes.find(key_str(clicked));
+        snprintf(g_xr.note, sizeof g_xr.note, "%s", it != g_xr.notes.end() ? it->second.c_str() : "");
+        g_xr.code = (clicked >> 16) == 0xFF || clicked == Machine::PROF_WAIT ? std::string("(código que o jogo copiou para a RAM: não tem C++ próprio)")
+                                                                           : function_cpp(p, (int)(clicked >> 16), (int)(clicked & 0xFFFF));
+    }
+    if (g_xr.sel != 0xFFFFFFFFu && g_xr.sel != Machine::PROF_WAIT) {
+        const int bank = (int)(g_xr.sel >> 16), addr = (int)(g_xr.sel & 0xFFFF);
+        ui::subsection(ui::IC_TEXT, ("Função " + key_str(g_xr.sel)).c_str());
+        if (bank != 0xFF) {
+            ImGui::SetNextItemWidth(320);
+            ImGui::InputText("Nome", g_xr.name, sizeof g_xr.name, ImGuiInputTextFlags_CharsNoBlank);
+            ImGui::SameLine();
+            if (ImGui::Button("Salvar nome")) {
+                std::string n = g_xr.name;
+                for (auto& ch : n) if (!isalnum((unsigned char)ch) && ch != '_') ch = '_';
+                if (!n.empty() && isdigit((unsigned char)n[0])) n = "F_" + n;
+                p.set_user_function_name(bank, addr, n == pl.xray_name(g_xr.sel) ? std::string() : n);
+                g_xr.names = p.user_function_names();
+                snprintf(g_xr.name, sizeof g_xr.name, "%s", n.c_str());
+            }
+            ImGui::TextUnformatted("Nota (o que esta função faz):");
+            ImGui::InputTextMultiline("##nota", g_xr.note, sizeof g_xr.note, ImVec2(-1, 54));
+            if (ImGui::Button("Salvar nota")) { p.set_user_function_note(bank, addr, g_xr.note); g_xr.notes = p.user_function_notes(); }
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Nomes e notas entram no C++ gerado, na desmontagem e no Raio-X do jogo exportado na próxima conversão.");
+            ImGui::PopStyleColor();
+            if (ImGui::Button("Parar quando o jogo chegar aqui")) {
+                g_dbg_bp[addr] = 1;
+                if (open_debugger) *open_debugger = true;
+            }
+            ImGui::SameLine(); ImGui::TextDisabled("(abre o depurador, parado no começo desta função)");
+        }
+        ui::subsection(ui::IC_CONVERT, "O código nativo desta função (C++ gerado)");
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(20, 20, 28, 255));
+        ImGui::InputTextMultiline("##cpp", (char*)g_xr.code.c_str(), g_xr.code.size() + 1, ImVec2(-1, std::max(260.f, ImGui::GetContentRegionAvail().y)), ImGuiInputTextFlags_ReadOnly);
+        ImGui::PopStyleColor();
+    }
+    ImGui::End();
+    if (!*open) pl.xray.wanted = false;
 }

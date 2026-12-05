@@ -12,6 +12,7 @@ struct CodegenOptions {
     std::vector<Hook> hooks;          // user hooks (MODIFICAR JOGO)
     bool hooks_file = false;          // project has mods/hooks.cpp
     bool sgb = false;                 // game converted with Super Game Boy features
+    std::map<u32, std::string> comments;   // ROM offset -> comment written in the Raio-X (shown in the C++)
 };
 
 struct CodegenResult {

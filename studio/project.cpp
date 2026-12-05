@@ -304,6 +304,13 @@ bool Project::step_analyze(BuildLog& log, std::string& err) {
     if (plat::read_text(path("analise/entradas.txt"), ent))
         for (auto& l : split_lines(ent)) { unsigned bk, ad; if (sscanf(l.c_str(), " %x:%x", &bk, &ad) == 2) an.extra_entries.insert(nb::Analysis::off_of(bk, ad)); }
     std::string symtxt;
+    {   // names given in the Raio-X (first: they win over the imported ones)
+        std::string ut;
+        if (plat::read_text(path("analise/nomes_usuario.sym"), ut)) {
+            int nu = nb::load_sym_file(ut, an.rom.size(), an.sym);
+            if (log.line && nu) log.line("Nomes dados no Raio-X: " + std::to_string(nu) + ".");
+        }
+    }
     if (plat::read_text(path("analise/simbolos.sym"), symtxt)) {
         int ns = nb::load_sym_file(symtxt, an.rom.size(), an.sym);
         if (log.line) log.line("Arquivo de símbolos: " + std::to_string(ns) + " nomes importados (" + std::to_string(an.sym.rom.size()) + " rótulos de código, " + std::to_string(an.sym.ram.size()) + " variáveis).");
@@ -364,6 +371,12 @@ bool Project::step_analyze(BuildLog& log, std::string& err) {
 bool Project::step_generate(BuildLog& log, std::string& err) {
     if (!an_valid && !step_analyze(log, err)) return false;
     nb::CodegenOptions opt;
+    for (auto& kv : user_function_notes()) {      // notes written in the Raio-X
+        unsigned bk = 0, ad = 0;
+        if (sscanf(kv.first.c_str(), "%x:%x", &bk, &ad) != 2 || ad >= 0x8000) continue;
+        const u32 off = ad < 0x4000 ? ad : nb::Analysis::off_of(bk == 0 ? 1 : (int)bk, (u16)ad);
+        if (off < an.rom.size()) opt.comments[off] = kv.second;
+    }
     opt.game_name = name;
     opt.sgb = ini.getb("sgb", true) && info.sgb_flag == 0x03 && !info.cgb_supported;
     // user hooks
@@ -687,6 +700,32 @@ bool Project::step_export(const std::string& games_root, const Toolchain& tc, Bu
         gi.set("projeto", dir);
         gi.save();
     }
+    // the game's functions with their names (the "Raio-X" shows where the processor spends its time);
+    // names given in the Studio's Raio-X (analise/nomes_usuario.sym) take the place of the automatic ones
+    {
+        std::string csv;
+        if (plat::read_text(path("analise/funcoes.csv"), csv)) {
+            std::map<std::string, std::string> user = user_function_names();
+            if (!user.empty()) {
+                std::string out; size_t p = 0; bool header = true;
+                while (p < csv.size()) {
+                    size_t e = csv.find('\n', p); if (e == std::string::npos) e = csv.size();
+                    std::string line = csv.substr(p, e - p); p = e + 1;
+                    if (!header) {
+                        size_t a = line.find(';'), b = a == std::string::npos ? a : line.find(';', a + 1), c = b == std::string::npos ? b : line.find(';', b + 1);
+                        if (c != std::string::npos) {
+                            auto it = user.find(line.substr(a + 1, b - a - 1) + ":" + line.substr(b + 1, c - b - 1));
+                            if (it != user.end()) line = it->second + line.substr(a);
+                        }
+                    }
+                    header = false;
+                    out += line + "\n";
+                }
+                csv = out;
+            }
+            plat::write_text(plat::join(out_dir, "config/funcoes.csv"), csv);
+        }
+    }
     if (ini.getb("instalador", true)) {
         std::string inst, ierr;
         bool ok = tc.win_target() ? make_installer_windows(out_dir, games_root, tc, log, ierr, inst) : make_deb(out_dir, games_root, log, ierr, inst);
@@ -909,6 +948,69 @@ static uint32_t icon_background(const std::vector<uint32_t>& px) {
     uint32_t R = f(r), G = f(g), B = f(b);
     if (std::abs((int)R - (int)G) < 12 && std::abs((int)G - (int)B) < 12) { R = 75; G = 58; B = 140; }   // grey icon: the NativeBoy purple
     return (R << 16) | (G << 8) | B;
+}
+
+// names given to functions in the Studio's Raio-X: "BB:AAAA Name" per line (the .sym format), key "BB:AAAA"
+std::map<std::string, std::string> Project::user_function_names() const {
+    std::map<std::string, std::string> out;
+    std::string t;
+    if (!plat::read_text(path("analise/nomes_usuario.sym"), t)) return out;
+    size_t p = 0;
+    while (p < t.size()) {
+        size_t e = t.find('\n', p); if (e == std::string::npos) e = t.size();
+        std::string line = t.substr(p, e - p); p = e + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() < 9 || line[0] == ';' || line[2] != ':') continue;
+        size_t sp = line.find(' ');
+        if (sp == std::string::npos) continue;
+        std::string key = line.substr(0, sp);
+        for (auto& ch : key) ch = (char)toupper((unsigned char)ch);
+        out[key] = line.substr(sp + 1);
+    }
+    return out;
+}
+
+// notes written about functions in the Raio-X: "BB:AAAA text" per line ("\\n" = new line in the note)
+std::map<std::string, std::string> Project::user_function_notes() const {
+    std::map<std::string, std::string> out;
+    std::string t;
+    if (!plat::read_text(path("analise/comentarios.txt"), t)) return out;
+    size_t p = 0;
+    while (p < t.size()) {
+        size_t e = t.find('\n', p); if (e == std::string::npos) e = t.size();
+        std::string line = t.substr(p, e - p); p = e + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() < 9 || line[0] == ';' || line[2] != ':') continue;
+        size_t sp = line.find(' ');
+        if (sp == std::string::npos) continue;
+        std::string key = line.substr(0, sp), v = line.substr(sp + 1), dec;
+        for (auto& ch : key) ch = (char)toupper((unsigned char)ch);
+        for (size_t i = 0; i < v.size(); i++) { if (v[i] == '\\' && i + 1 < v.size() && v[i + 1] == 'n') { dec += '\n'; i++; } else dec += v[i]; }
+        out[key] = dec;
+    }
+    return out;
+}
+
+void Project::set_user_function_note(int bank, int addr, const std::string& note) {
+    auto notes = user_function_notes();
+    char key[16]; snprintf(key, sizeof key, "%02X:%04X", bank, addr);
+    if (note.empty()) notes.erase(key); else notes[key] = note;
+    std::string t = "; notas escritas sobre as funções no Raio-X do NativeBoy Studio (banco:endereço texto; \\n = nova linha)\n";
+    for (auto& kv : notes) {
+        std::string v;
+        for (char ch : kv.second) { if (ch == '\n') v += "\\n"; else if (ch != '\r') v += ch; }
+        t += kv.first + " " + v + "\n";
+    }
+    plat::write_text(path("analise/comentarios.txt"), t);
+}
+
+void Project::set_user_function_name(int bank, int addr, const std::string& name) {
+    auto names = user_function_names();
+    char key[16]; snprintf(key, sizeof key, "%02X:%04X", bank, addr);
+    if (name.empty()) names.erase(key); else names[key] = name;
+    std::string t = "; nomes dados às funções no Raio-X do NativeBoy Studio (formato .sym: banco:endereço nome)\n";
+    for (auto& kv : names) t += kv.first + " " + kv.second + "\n";
+    plat::write_text(path("analise/nomes_usuario.sym"), t);
 }
 
 static void png_to_mem(void* ctx, void* data, int size) { auto* v = (std::vector<u8>*)ctx; v->insert(v->end(), (u8*)data, (u8*)data + size); }

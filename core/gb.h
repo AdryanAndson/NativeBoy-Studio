@@ -165,6 +165,7 @@ struct Machine {
     u8 wbg[WIDE_W * 144];            // per pixel: bg colour index | palette << 2
     u8 wmc[WIDE_W * 144];            // per pixel: tile-map column | map select << 5
     u8 wline_scx[144], wline_scy[144];
+    u8 wline_wx[144] = {};     // where the window starts on each line (WX), 255 = no window on the line
     std::unordered_map<u64, std::vector<u32>> world;   // 32x32 chunks: bit 7 known, 0-1 colour, 2-4 palette, 8-31 frame seen
     int world_x = 0, world_y = 0, world_ref_scx = -1, world_ref_scy = -1;
     u32 frame_map_writes = 0;        // tile-map bytes written this frame (screen changes)
@@ -308,9 +309,39 @@ struct Machine {
     u64 next_event = 0;        // when cycles >= next_event, slow_tick() runs
     u64 hw_syncs = 0;          // statistics
     inline void tick(int t) {
+        if (__builtin_expect(cpu_boost > 1, 0) && (!boost_vblank_only || ly >= 144)) {
+            // "sem lentidão": the processor runs k times faster than the original, the rest of the hardware
+            // (video, sound, timers) keeps its pace; time is handed out in whole machine cycles (4)
+            boost_acc += (u32)t;
+            const u32 q = boost_acc / (4u * (u32)cpu_boost);
+            boost_acc -= q * 4u * (u32)cpu_boost;
+            t = (int)(q * 4);
+            if (!t) return;
+        }
         cycles += (u64)t;
         if (__builtin_expect(cycles >= next_event, 0)) slow_tick();
     }
+    inline void tick_raw(int t) {     // (waiting: HALT and locked bus pass real time, never boosted)
+        cycles += (u64)t;
+        if (__builtin_expect(cycles >= next_event, 0)) slow_tick();
+    }
+    // ---- native-only extras --------------------------------------------------
+    // "Sem lentidão" (no slowdown): where the original processor could not finish the game's work within
+    // a frame, the picture froze (slowdown). Native code has power to spare, so the CPU can be given more
+    // time: cpu_boost = k makes each instruction take 1/k of its time. boost_vblank_only = only during
+    // VBlank (mid-frame timing stays exact).
+    int cpu_boost = 1;
+    bool boost_vblank_only = false;
+    u32 boost_acc = 0;
+    bool frame_waited = false;  // the game waited (HALT) at least once in the last frame (no slowdown)
+    u64 lag_frames = 0;         // frames in which it never waited
+    // Profiler ("Raio-X"): every prof_period cycles the place the processor is at is recorded in *prof
+    // ((bank << 16) | pc; RAM code: bank 0xFF; waiting in HALT: PROF_WAIT)
+    static constexpr u32 PROF_WAIT = 0xFFFFFFFEu;
+    std::vector<u32>* prof = nullptr;
+    u32 prof_period = 1024;
+    u64 prof_next = 0;
+    bool prof_want = false;
     void slow_tick();
     void sync();               // apply pending cycles to the hardware
     void schedule();           // compute next_event

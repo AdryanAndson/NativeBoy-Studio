@@ -47,6 +47,14 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.22 (exclusivo da versão nativa):
+- Sem lentidão: onde o Game Boy original não dava conta e o jogo ficava lento, o processador ganha mais tempo (o código nativo tem força de sobra), com vídeo, som e relógio no ritmo certo. No modo Automático, isso só acontece quando o jogo realmente fica lento (quadros em que ele não chegou a esperar a tela); também há "Processador 2x" e "4x sempre". Menu do jogo > Jogo > "Exclusivo da versão nativa".
+- Movimento suave (120/144 Hz): em monitores rápidos, a rolagem da tela é desenhada também entre os quadros do jogo, linha por linha, para o movimento ficar liso em vez de dar trancos. Barras de status e janelas fixas não se mexem. Automático em telas de 90 Hz ou mais.
+- Raio-X do código: mostra onde o processador passa o tempo, por função do jogo, e quanto é nativo, emulado ou espera.
+  - No jogo exportado: um painel na tela (Menu > Jogo > "Mostrar o Raio-X do código").
+  - No Studio, ao testar o jogo, botão "Raio-X": lista as funções que mais usam o processador, mostra o C++ gerado de cada uma, deixa renomear e escrever notas (entram no C++, na lista de funções e no jogo exportado na próxima conversão) e parar o jogo quando ele chegar numa função (abre o depurador).
+- A tela larga (widescreen) já existia e continua lá: Menu > Imagem > Widescreen, com o cenário ao lado da tela original, a memória do cenário e o modo ultrawide.
+
 Novidades da versão 1.21 (versão Android com cara nova):
 - Botões de toque redesenhados: direcional em cruz com relevo, A e B redondos nas cores do tema que afundam e acendem quando apertados, Start e Select inclinados como no aparelho, e botões redondos com ícones no alto (voltar no tempo, acelerar, menu). Em pé, a parte de baixo da tela vira o corpo do aparelho, com a grade do alto-falante. Estilo "só o contorno" para quem prefere mais discreto.
 - "Ajustar posição e tamanho dos botões" (Opções > Controles): arraste o direcional, A e B, Select e Start com o dedo e aumente ou diminua cada um. Fica guardado separado para o celular em pé e deitado.
