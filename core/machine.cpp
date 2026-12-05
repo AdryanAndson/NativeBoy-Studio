@@ -979,6 +979,20 @@ void Machine::wide_extend_pass(int rsx, int rsy) {
     wide_bot_ok = bot_free && wide_bot_score > (bot_was ? 0.45f : 0.7f);
 }
 
+float Machine::wide_coverage() const {
+    if (!widescreen) return 1.f;
+    if (wide_extend && xknown.size() == (size_t)XW * XH) {
+        long k = 0, t = 0;
+        for (int y = 0; y < XH; y += 2)
+            for (int x = 0; x < XW; x += 2) {
+                if (x >= XX0 && x < XX0 + 160 && y >= XY0 && y < XY0 + 144) continue;   // (the original screen)
+                t++; k += xknown[(size_t)y * XW + x] != 0;
+            }
+        return t ? (float)k / t : 1.f;
+    }
+    return 1.f - (wide_bad_l + wide_bad_r) / 2;
+}
+
 void Machine::wide_judge(int rsx, int rsy) {
     int bl = 0, tl = 0, br = 0, tr = 0, win_rows = 0;
     for (int y = 0; y < 144; y++) {
@@ -1615,13 +1629,13 @@ bool Machine::wide_relocate(int rsx, int rsy) {
 } // namespace gb
 
 namespace gb {
-void WideScout::step(Machine& m, int frames_per_call) {
+void WideScout::step(Machine& m, int frames_per_call, NativeResolver* native) {
     if (!m.widescreen || !m.wide_memory) return;
     if (!s) { s = std::make_unique<Machine>(); std::string err; if (!s->load_rom(m.cart.rom, err)) { s.reset(); return; } }
     if (m.wide_cuts != main_cuts) { main_cuts = m.wide_cuts; dead = true; wait = 20; }       // new scene: let it settle
     if (wait > 0) { wait--; return; }
     // the camera turned back: what the copy is looking at is no longer ahead
-    if (!dead && ((hold_x && m.wide_dir_x && m.wide_dir_x != hold_x && (u32)m.frames - m.wide_moved_x < 8) ||
+    if (!dead && !fixed_x && !fixed_y && ((hold_x && m.wide_dir_x && m.wide_dir_x != hold_x && (u32)m.frames - m.wide_moved_x < 8) ||
                   (hold_y && m.wide_dir_y && m.wide_dir_y != hold_y && (u32)m.frames - m.wide_moved_y < 8))) dead = true;
     if (dead || age >= horizon) {
         if (m.world_ref_scx < 0) return;                       // no camera yet
@@ -1635,6 +1649,7 @@ void WideScout::step(Machine& m, int frames_per_call) {
         const u32 t = (u32)m.frames;
         hold_x = t - m.wide_moved_x < 60 ? m.wide_dir_x : 0;
         hold_y = t - m.wide_moved_y < 60 ? m.wide_dir_y : 0;
+        if (fixed_x || fixed_y) { hold_x = fixed_x; hold_y = fixed_y; }      // an explorer: its own direction
     }
     // hold the direction the camera moved in during the last second
     u8 b = m.buttons;
@@ -1644,7 +1659,7 @@ void WideScout::step(Machine& m, int frames_per_call) {
     lead += n - 1;
     for (int i = 0; i < n && !dead; i++) {
         s->buttons = b;
-        s->run_frame(nullptr);
+        s->run_frame(native);
         s->apu->out.clear();
         age++;
         if (s->wide_cuts != own_cuts) dead = true;             // it left this scene: nothing more to learn

@@ -47,6 +47,11 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.23 (cenário completo na tela larga):
+- Explorar o cenário em volta: quatro cópias invisíveis do jogo andam para a esquerda, a direita, para cima e para baixo a partir de onde você está, e o que elas veem completa as laterais da tela larga — mesmo parado ou acabando de entrar numa área, e não só na direção em que a tela rola. O seu jogo não muda em nada: o que elas veem fica marcado como previsto, e o que você mesmo vê sempre tem prioridade. Na versão nativa essas cópias rodam como código nativo e custam pouco, por isso já vem ligado no computador (no celular é opção, por causa da bateria). Menu > Imagem > Widescreen > "Explorar o cenário em volta".
+- Medidor "Cenário completo nas áreas extras": mostra, em porcentagem, quanto das laterais (e de cima/baixo na expansão vertical) está mostrando cenário de verdade.
+- Teste novo com uma ROM em que só se anda segurando os botões (tests/roms/explora_test.py, que monta a própria ROM): parado, as laterais ficavam 4% completas e agora ficam 100%, e todo o cenário mostrado fora da tela original confere com o cenário real.
+
 Novidades da versão 1.22 (exclusivo da versão nativa):
 - Sem lentidão: onde o Game Boy original não dava conta e o jogo ficava lento, o processador ganha mais tempo (o código nativo tem força de sobra), com vídeo, som e relógio no ritmo certo. No modo Automático, isso só acontece quando o jogo realmente fica lento (quadros em que ele não chegou a esperar a tela); também há "Processador 2x" e "4x sempre". Menu do jogo > Jogo > "Exclusivo da versão nativa".
 - Movimento suave (120/144 Hz): em monitores rápidos, a rolagem da tela é desenhada também entre os quadros do jogo, linha por linha, para o movimento ficar liso em vez de dar trancos. Barras de status e janelas fixas não se mexem. Automático em telas de 90 Hz ou mais.

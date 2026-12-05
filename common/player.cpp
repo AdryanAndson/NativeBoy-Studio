@@ -131,6 +131,7 @@ void GamePlayer::apply_settings() {
     m.wide_animate = cfg.getb("cenario_animado", true);
     m.wide_sprites = cfg.getb("sprites_extras", true);
     scout.reset();
+    explorer.reset();
     m.wide_extend = m.widescreen && (cfg.getb("ultrawide", false) || cfg.geti("linhas_extras", 0) > 0);
     m.wide_vis = 1.0f; m.wide_narrow = false; m.wide_bad_run = m.wide_good_run = 0;
     m.world_clear();
@@ -630,7 +631,10 @@ void GamePlayer::update() {
         boost_after_frame();
         if (m.dbg_hit) { paused = true; notify("Parado no ponto de parada"); break; }
         if (!fidelity()) for (auto& c : cheats) wr(m, c.addr, c.val);
-        if (m.widescreen && !going_fast && !fidelity() && cfg.getb("cenario_frente", true)) scout.step(m, 2);
+        if (m.widescreen && !going_fast && !fidelity() && cfg.getb("cenario_frente", true)) scout.step(m, 2, native);
+        // the explorers: on by default in the native version (cheap there), an option when emulated
+        if (m.widescreen && !going_fast && !fidelity() && cfg.getb("explorar_cenario", explore_default())) explorer.step(m, native);
+        if (m.widescreen) coverage = coverage * 0.95f + m.wide_coverage() * 0.05f;
         if (dumper) dumper->collect(m);
         if (!fidelity() && cfg.getb("rebobinar", true) && (++rw_tick & 1) == 0) rewind_capture();
         music_update();
@@ -1695,6 +1699,15 @@ void GamePlayer::draw_menu_content(float uis, bool fid) {
                     bool v = cfg.getb("cenario_frente", true);
                     if (ui::check("Cenário à frente (o jogo olha adiante por você)", &v)) { cfg.set("cenario_frente", v ? "1" : "0"); cfg.save(); scout.reset(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Uma cópia invisível do jogo roda um pouco adiante, andando na direção em que a tela está rolando,\ne o cenário que ela vê já aparece nas laterais antes de você chegar. Nada muda no seu jogo.\nUsa mais processador; desligue em computadores fracos.");
+                    v = cfg.getb("explorar_cenario", explore_default());
+                    if (ui::check("Explorar o cenário em volta (completa as laterais)", &v)) { cfg.set("explorar_cenario", v ? "1" : "0"); cfg.save(); explorer.reset(); }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quatro cópias invisíveis do jogo andam para a esquerda, a direita, para cima e para baixo a partir\nde onde você está, e o que elas veem completa as laterais, mesmo parado ou acabando de entrar numa área.\nNa versão nativa isso custa pouco e já vem ligado. Nada muda no seu jogo.");
+                    if (m.widescreen && !fid) {
+                        const float c = std::max(0.f, std::min(1.f, coverage));
+                        ImGui::ProgressBar(c, ImVec2(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f), 0), "");
+                        ImGui::SameLine();
+                        ImGui::Text("Cenário completo nas áreas extras: %.0f%%", 100 * c);
+                    }
                     v = cfg.getb("sprites_extras", true);
                     if (ui::check("Personagens e objetos fora da tela original", &v)) { cfg.set("sprites_extras", v ? "1" : "0"); cfg.save(); apply_settings(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Inimigos e itens que saíram da tela original andando (ou porque a tela rolou) continuam sendo\ndesenhados nas áreas extras. Sprites que o jogo esconde com um salto de posição ficam escondidos.");
@@ -2163,4 +2176,13 @@ bool GamePlayer::smooth_motion_on() const {
     if (mode == "ligado") return true;
     if (mode == "auto") return ms_refresh >= 90;
     return false;
+}
+
+// the explorers come on by themselves in the native version on computers (phones: battery; emulated: slow)
+bool GamePlayer::explore_default() const {
+#ifdef NB_MOBILE
+    return false;
+#else
+    return native != nullptr;
+#endif
 }

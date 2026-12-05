@@ -134,6 +134,9 @@ struct GamePlayer {
     std::vector<uint8_t> soft_alpha;
     bool soft_active = false;
     gb::WideScout scout;                    // look-ahead copy of the game for the scenery ahead
+    gb::WideExplorer explorer;              // copies that walk every way to complete the scenery at the sides
+    float coverage = 1.f;                   // smoothed share of the extra picture that shows real scenery
+    bool explore_default() const;
     gb::Machine::RunAhead ahead;            // run-ahead: less input lag (the real state comes back before each frame)
     void ahead_off() { m.ahead_end(ahead); }
     void scenery_save(); void scenery_load();   // remembered places kept in the save folder

@@ -125,6 +125,49 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (mode == "explorar") {
+        // explora_test.gb: the world only scrolls while Left/Right is held. The player stands still for a
+        // while, then walks right and back left. Measured: how much of the extra picture is known while
+        // standing, and whether everything shown beyond the screen is right (world column c = tile c mod 15 + 1)
+        const char* names[3] = {"simples", "olhar_adiante", "explorar"};
+        int fails = 0;
+        float cov_still[3] = {0, 0, 0};
+        for (int v = 0; v < 3; v++) {
+            auto mp = boot(true); Machine& m = *mp;
+            WideScout sc; WideExplorer ex;
+            long good = 0, shown = 0;
+            float cov = 0; int ncov = 0;
+            for (int fr = 1; fr <= 520; fr++) {
+                m.buttons = fr < 200 ? 0 : fr < 330 ? BTN_RIGHT : BTN_LEFT;
+                frame(m);
+                if (v == 1) sc.step(m, 2);
+                if (v == 2) for (auto& d : ex.dirs) d.step(m, 2, nullptr);      // (the pace of the native version)
+                if (fr >= 120 && fr < 200) {        // the sides (this world has nothing above or below)
+                    long k = 0, t = 0;
+                    for (int y = 0; y < 128; y++) for (int x = -Machine::XX0; x < Machine::XW - Machine::XX0; x++) {
+                        if (x >= 0 && x < 160) continue;
+                        t++; k += m.xknown[X(x, y)] != 0;
+                    }
+                    cov += (float)k / t; ncov++;
+                }
+                if (fr >= 120 && fr % 5 == 0) {
+                    // everything shown beyond the screen and marked known must be the real scenery
+                    for (int y = 0; y < 128; y++) for (int x = -Machine::XX0; x < Machine::XW - Machine::XX0; x++) {
+                        if (x >= 0 && x < 160) continue;
+                        if (!m.xknown[X(x, y)]) continue;
+                        bool ok = m.fbx[X(x, y)] == truth(m, m.world_x + x, m.world_y + y);
+                        shown++; good += ok;
+                    }
+                }
+            }
+            cov_still[v] = ncov ? cov / ncov : 0;
+            printf("%s: parado_cenario_completo=%.0f%% mostrados=%ld corretos=%.2f%%\n", names[v], 100 * cov_still[v], shown, shown ? 100.0 * good / shown : 0.0);
+            if (shown && good * 1000 < shown * 995) fails++;
+        }
+        const bool ok = fails == 0 && cov_still[2] > 0.9f && cov_still[2] > cov_still[0] + 0.3f;
+        printf("%s\n", ok ? "EXPLORAR OK" : "EXPLORAR FALHOU");
+        return ok ? 0 : 1;
+    }
     if (mode == "persist") {
         std::vector<u8> saved;
         { auto mp = boot(true); Machine& m = *mp; for (int i = 0; i < 300; i++) frame(m); saved = m.wide_export(); }

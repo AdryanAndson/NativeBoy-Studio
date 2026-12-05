@@ -190,6 +190,12 @@ if [ -x "$N/build/host/memtest" ] && [ -f "$N/tests/roms/sprite_test.gb" ]; then
     ok "Memória do cenário: olhar adiante e memória salva (scroll_test.gb)" "corretos fora da tela: simples ${s1}%, olhar adiante ${s2}% (mostra $((n2 * 100 / n1 - 100))% a mais), memória da sessão anterior ${s3}%"
   else ko "Memória do cenário: olhar adiante e memória salva" "$(echo "$v" | tr '\n' ' ')"; fi
 fi
+# Widescreen: explorers complete the scenery at the sides while the player stands still (explora_test.gb)
+if [ -x "$N/build/host/memtest" ] && [ -f "$N/tests/roms/explora_test.gb" ]; then
+  o=$("$N/build/host/memtest" explorar "$N/tests/roms/explora_test.gb")
+  if echo "$o" | grep -q "EXPLORAR OK"; then ok "Memória do cenário: explorar em volta (explora_test.gb)" "$(echo "$o" | grep -v OK | tr '\n' ' ')"
+  else ko "Memória do cenário: explorar em volta (explora_test.gb)" "$(echo "$o" | tr '\n' ' ')"; fi
+fi
 # Widescreen: visited places come back after leaving a scene (house) and returning
 if [ -x "$N/build/host/reloctest" ] && [ -f "$N/tests/roms/reloc_test.gb" ]; then
   r0=$("$N/build/host/reloctest" "$N/tests/roms/reloc_test.gb" 0); r1=$("$N/build/host/reloctest" "$N/tests/roms/reloc_test.gb" 1)

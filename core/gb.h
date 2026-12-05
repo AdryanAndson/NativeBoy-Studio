@@ -246,6 +246,9 @@ struct Machine {
     void wide_merge_predicted(const Machine& scout);   // scenery seen by a look-ahead copy of the game
     float wide_top_score = 0, wide_bot_score = 0;    // smoothed share of known pixels in the extra rows
     void wide_extend_pass(int rsx, int rsy);
+    // how much of the extra picture (sides; and above/below in the extended view) shows real or remembered
+    // scenery in the last frame, 0..1
+    float wide_coverage() const;
     bool no_sprite_limit = false;// draw every sprite on a line (original hardware: max 10, causes flicker)
     u32 dmg_palette[4] = {0xFFE0F8D0, 0xFF88C070, 0xFF346856, 0xFF081820};
     u32 dmg_obj0[4] = {0xFFE0F8D0, 0xFF88C070, 0xFF346856, 0xFF081820};
@@ -435,8 +438,28 @@ struct WideScout {
     int lead = 0;           // how many frames it is ahead of the real game
     int max_lead = 180;     // it runs two frames per real frame until it is this far ahead, then keeps pace
     int hold_x = 0, hold_y = 0;   // the direction it is holding
+    int fixed_x = 0, fixed_y = 0; // explorer: always this direction (0, 0 = follow the camera)
     void reset() { dead = true; age = 0; wait = 0; lead = 0; }
-    void step(Machine& m, int frames_per_call = 2);
+    void step(Machine& m, int frames_per_call = 2, NativeResolver* native = nullptr);
+};
+
+// Exploring the scenery (native version): four private copies of the game walk left, right, up and down
+// from where the player is, and what they see completes the scenery memory at the sides, also where the
+// player has not been and is not heading. Their look is "predicted": the player's own view always wins.
+// With native code these copies cost little; emulated, they take turns.
+struct WideExplorer {
+    WideScout dirs[4];
+    int turn = 0;
+    WideExplorer() {
+        const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int i = 0; i < 4; i++) { dirs[i].fixed_x = d[i][0]; dirs[i].fixed_y = d[i][1]; dirs[i].horizon = 360; dirs[i].max_lead = 360; }
+    }
+    void reset() { for (auto& s : dirs) s.reset(); }
+    void step(Machine& m, NativeResolver* native) {
+        if (native) { for (auto& s : dirs) s.step(m, 2, native); return; }
+        dirs[turn].step(m, 2, nullptr);                  // emulated: one copy per frame
+        turn = (turn + 1) & 3;
+    }
 };
 template <class F> bool Machine::ahead_begin(RunAhead& ra, int n, NativeResolver* native, F per_frame) {
     if (n <= 0 || ra.active || link) return false;
