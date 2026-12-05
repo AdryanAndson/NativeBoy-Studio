@@ -176,6 +176,11 @@ int main(int argc, char** argv) {
         }
     }
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+#ifdef __EMSCRIPTEN__
+    // the browser SDL pauses inside SwapWindow (through a function pointer that ASYNCIFY does not cover);
+    // the main loop already gives the browser its turn with emscripten_sleep
+    SDL_SetHint("SDL_EMSCRIPTEN_ASYNCIFY", "0");
+#endif
     NB_STEP("iniciando SDL");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         plat::message_box(nb_game_name(), std::string("Não foi possível iniciar o vídeo/áudio:\n") + SDL_GetError(), true);
