@@ -38,7 +38,10 @@ jobs:
           version: 3.1.74
           actions-cache-folder: emsdk-cache
       - name: Compilar para o navegador (web/build.sh do projeto)
+        env:
+          NB_WEB_EXTRA: --profiling-funcs -sASSERTIONS=1
         run: |
+          set -o pipefail
           bash "$WEB/web/build.sh" 2>&1 | tail -40
           ls -la "$WEB/site"
           echo "::notice title=Tamanho da página::$(du -ch "$WEB"/site/* | tail -1 | cut -f1) ($(ls "$WEB/site" | tr '\n' ' '))"
@@ -47,6 +50,7 @@ jobs:
           (cd "$WEB/site" && python3 -m http.server 8642 >/dev/null 2>&1 &)
           mkdir -p telas && cd tests && npm init -y >/dev/null && npm i --no-audit --no-fund playwright@1.49.1 >/dev/null
           npx playwright install --with-deps chromium >/dev/null
+          set -o pipefail
           node navegador_teste.mjs http://127.0.0.1:8642/ ../telas | tee ../nav.log
       - uses: actions/upload-artifact@v4
         if: always()

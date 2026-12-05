@@ -43,7 +43,9 @@ const diff = Buffer.compare(a, b) !== 0;
 if (!diff) fail('Navegador', 'a tecla A não mudou a imagem'); else notice('Navegador', 'tecla A respondeu (a imagem mudou)');
 const errs = logs.filter(l => /ERRO|error|abort|RuntimeError|Aborted/i.test(l));
 fs.writeFileSync(`${out}/console.txt`, logs.join('\n'));
-notice('Console do navegador', (errs.length ? errs : logs).slice(-6).join(' | ').slice(0, 900) || '(vazio)');
+// the console, a few lines per annotation (what the game printed, errors with their stack)
+const all = logs.join('\n');
+for (let i = 0, k = 0; i < all.length && k < 8; i += 900, k++) notice(`Console do navegador ${k + 1}`, all.slice(i, i + 900));
 if (errs.some(l => /abort|RuntimeError|Aborted|unreachable/i.test(l))) fail('Navegador', 'erro grave no console: ' + errs[0].slice(0, 300));
 await browser.close();
 console.log(process.exitCode ? 'TESTE NAVEGADOR FALHOU' : 'TESTE NAVEGADOR OK');
