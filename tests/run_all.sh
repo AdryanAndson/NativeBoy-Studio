@@ -197,6 +197,7 @@ if [ -x "$N/build/host/memtest" ] && [ -f "$N/tests/roms/explora_test.gb" ]; the
   else ko "Memória do cenário: mapa feito pelo Studio (explora_test.gb)" "$(echo "$o" | tr '\n' ' ')"; fi
 fi
 # ... and the map ships with the exported game
+PP=${PP:-$(ls -d "$N"/dist/linux/NativeBoyStudio-*-linux-x64 2>/dev/null | tail -1)}
 if [ -n "$PP" ] && [ -x "$PP/NativeBoyStudio" ] && [ -f "$N/tests/roms/explora_test.gb" ]; then
   T=$(mktemp -d)
   HOME="$T/home" XDG_DATA_HOME= "$PP/NativeBoyStudio" --convert "$N/tests/roms/explora_test.gb" --export --mapa 30 --frames 200 --projects "$T/p" --games "$T/j" > "$T/c.log" 2>&1
