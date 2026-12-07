@@ -246,6 +246,13 @@ PY
   rm -rf "$T"
 fi
 
+# fast picture path = complete picture path, pixel by pixel (acid2, uCity, the project's test ROMs, SGB)
+if [ -x "$N/build/host/ppucheck" ]; then
+  o=$("$N/build/host/ppucheck" 1500 $(ls "$R"/dmg-acid2.gb "$R"/cgb-acid2.gbc "$R"/ucity.gbc 2>/dev/null) "$N"/tests/roms/*.gb 2>&1 | tail -2)
+  if echo "$o" | grep -q "PPU OK"; then ok "Desenho rápido da tela idêntico ao completo" "$(echo "$o" | tail -1)"
+  else ko "Desenho rápido da tela idêntico ao completo" "$(echo "$o" | tr '\n' ' ')"; fi
+fi
+
 # 2+3. recompiler lockstep
 native_test() {  # rom discovery_frames verify_frames label expect_serial
   rom=$1; fd=$2; fv=$3; label=$4; exp=$5

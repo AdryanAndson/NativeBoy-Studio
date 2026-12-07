@@ -206,11 +206,27 @@ void Apu::trigger(int ch) {
 }
 
 // runs the channel timers for n cycles (no frame-sequencer event inside)
+// A silent channel (off, or volume 0, and already at level 0) only needs its position moved on: done in one
+// step instead of one per period (most games leave a channel or two silent most of the time).
+// k = number of periods that end within rem; returns the new timer
+static inline int skip_periods(int timer, int rem, int period, int& k) {
+    if (timer > rem) { k = 0; return timer - rem; }
+    const int r = rem - timer;
+    k = 1 + r / period;
+    return period - r % period;
+}
+
 void Apu::run(int n) {
     for (int c = 0; c < 2; c++) {
         Square& s = sq[c];
         int rem = n;
         u64 tt = clock;
+        if (level[c] == 0 && (!(s.en && s.dac) || s.vol == 0)) {
+            int k;
+            s.timer = skip_periods(s.timer, rem, (2048 - s.freq) * 4, k);
+            s.pos = (u8)((s.pos + k) & 7);
+            continue;
+        }
         while (s.timer <= rem) {
             rem -= s.timer; tt += (u64)s.timer;
             s.pos = (s.pos + 1) & 7;
@@ -219,7 +235,15 @@ void Apu::run(int n) {
         }
         s.timer -= rem;
     }
-    {
+    if (level[2] == 0 && (!(wv.en && wv.dac) || wv.vol_code == 0)) {
+        int k;
+        wv.timer = skip_periods(wv.timer, n, (2048 - wv.freq) * 2, k);
+        if (k) {
+            wv.pos = (u8)((wv.pos + k) & 31);
+            const u8 byte = regs[0x20 + wv.pos / 2];
+            wv.sample = (wv.pos & 1) ? (byte & 0xF) : (byte >> 4);
+        }
+    } else {
         int rem = n;
         u64 tt = clock;
         while (wv.timer <= rem) {
@@ -232,7 +256,11 @@ void Apu::run(int n) {
         }
         wv.timer -= rem;
     }
-    {
+    if (level[3] == 0 && !ns.en) {
+        // (switched off: the shift register is set again when the channel is triggered)
+        int k;
+        ns.timer = skip_periods(ns.timer, n, NOISE_DIV[ns.div_code] << ns.shift, k);
+    } else {
         int rem = n;
         u64 tt = clock;
         int period = NOISE_DIV[ns.div_code] << ns.shift;

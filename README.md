@@ -47,6 +47,12 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.25 (jogo mais leve):
+
+- O desenho da tela e o som foram reescritos por dentro: a tela agora é montada um bloco de 8 pontos por vez, e canais de som em silêncio não gastam mais tempo. O resultado é idêntico ponto a ponto e amostra a amostra ao de antes (conferido pelo teste novo `ppucheck` e por comparação do som).
+- Na medição, o código do jogo convertido era só cerca de 13% do tempo; o resto era a simulação da tela e do som. Por isso o ganho veio daí.
+- Exemplo (uCity, 3000 quadros, sem limite de velocidade): versão nativa de 3609 para 10171 quadros por segundo, cerca de 2,8 vezes mais rápida. Na prática, o jogo usa bem menos processador e bateria.
+
 Novidades da versão 1.24 (mapa do cenário feito pelo Studio):
 - Mapear o cenário: ao exportar, o Studio joga o jogo sozinho, bem rápido (por padrão 2 minutos de jogo; dá para escolher 1, 2, 5 ou 10), andando em trechos longos, passando por menus e com os quatro exploradores em volta, e guarda todos os lugares que viu. Esse mapa vai junto com o jogo exportado (config/mapa_cenario.cenario): na tela larga, as laterais aparecem completas desde a primeira vez que o jogador chega num lugar, mesmo parado e sem nenhuma sessão anterior. Converter > Exportar > "Mapear o cenário para a tela larga". O mapa é feito uma vez e reaproveitado enquanto a ROM for a mesma ("Mapear de novo" refaz).
 - O mapa que veio com o jogo nunca é esquecido (os lugares visitados pelo jogador continuam com o limite de antes) e não é gravado de novo no save; no menu do jogo, "Usar o mapa do cenário que veio com o jogo" liga e desliga.

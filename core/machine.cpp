@@ -1188,7 +1188,53 @@ void Machine::ppu_render_range(int xs, int xe) {
         for (int i = 0; i < 4; i++) dmgbg[i] = dmg_palette[(bgp >> (i * 2)) & 3];
     }
     bool bg_on = cgb || (lcdc & 1);
-    if (bg_on) {
+    if (bg_on && !widescreen && !track_pixels && xs >= 0 && xe <= 160) {
+        // the usual picture (no widescreen, no HD pack): only what the screen needs, a tile at a time.
+        // A tile row becomes its 8 colour indices at once (byte k = pixel k), the pixels are copied out
+        static const struct Spread {
+            u64 n[256], f[256];          // byte k holds bit (7 - k) / bit k of the value (normal / mirrored)
+            Spread() { for (int v = 0; v < 256; v++) { n[v] = f[v] = 0; for (int k = 0; k < 8; k++) { n[v] |= (u64)((v >> (7 - k)) & 1) << (k * 8); f[v] |= (u64)((v >> k) & 1) << (k * 8); } } }
+        } SP;
+        const int wx = io[0x4B] - 7;
+        const bool win = (lcdc & 0x20) && wy_triggered && io[0x4B] <= 166;
+        const u8 scy = io[0x42], scx = io[0x43];
+        const bool want_shade = sgb != nullptr;
+        int x = xs;
+        while (x < xe) {
+            if (win && !line_win_active && x >= wx) { line_win_active = true; line_win_x0 = wx; }
+            int mapbase, px, py;
+            const bool in_win = win && line_win_active;
+            if (in_win) {
+                mapbase = (lcdc & 0x40) ? 0x1C00 : 0x1800; px = x - line_win_x0; py = win_line;
+                line_win_used = true;
+            } else {
+                mapbase = (lcdc & 0x08) ? 0x1C00 : 0x1800;
+                const int fx = x + line_scx_low;
+                px = ((((fx >> 3) + (scx >> 3)) & 31) << 3) | (fx & 7);
+                py = (y + scy) & 255;
+            }
+            const int mi = mapbase + (py >> 3) * 32 + ((px >> 3) & 31);
+            const u8 tidx = vram[0][mi];
+            const u8 attr = cgb ? vram[1][mi] : 0;
+            const int tno = (lcdc & 0x10) ? tidx : (256 + (s8)tidx);
+            const int ty = (attr & 0x40) ? 7 - (py & 7) : (py & 7);
+            const u8* td = &vram[(attr & 0x08) ? 1 : 0][tno * 16 + ty * 2];
+            const u64* t = (attr & 0x20) ? SP.f : SP.n;
+            u8 row[8];
+            const u64 r64 = t[td[0]] | (t[td[1]] << 1);
+            memcpy(row, &r64, 8);
+            const u32* pal = cgb ? bgcol[attr & 7] : dmgbg;
+            // the rest of this tile (or up to where the window starts)
+            int sub = px & 7, end = std::min(xe, x + 8 - sub);
+            if (win && !line_win_active && wx > x) end = std::min(end, wx);
+            for (; x < end; x++, sub++) {
+                const int ci = row[sub], i = x + WIDE_X0;
+                bgidx[i] = (u8)ci; bgattr[i] = attr;
+                if (want_shade) line_shade[i] = (u8)((bgp >> (ci * 2)) & 3);
+                line[i] = pal[ci];
+            }
+        }
+    } else if (bg_on) {
         const int wx = io[0x4B] - 7;
         const bool win = (lcdc & 0x20) && wy_triggered && io[0x4B] <= 166;
         const u8 scy = io[0x42], scx = io[0x43];
@@ -1300,7 +1346,7 @@ void Machine::ppu_render_range(int xs, int xe) {
                 int ci = (((td[1] >> bit) & 1) << 1) | ((td[0] >> bit) & 1);
                 if (!ci) continue;
                 int li = x + WIDE_X0;
-                if (y < 144) wflags[y * WIDE_W + li] |= 1;
+                if (widescreen && y < 144) wflags[y * WIDE_W + li] |= 1;
                 if (cgb) {
                     bool master = lcdc & 1;
                     if (master && bgidx[li] && ((bgattr[li] & 0x80) || (at & 0x80))) continue;
