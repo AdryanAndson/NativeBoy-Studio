@@ -1096,16 +1096,28 @@ void GamePlayer::scenery_save() {
     plat::write_file(plat::join(saves_dir(), game_id + ".cenario"), out.data(), out.size());
 }
 
-void GamePlayer::scenery_load() {
-    if (in_studio || fidelity() || !cfg.getb("cenario_salvo", true) || game_id.empty()) return;
+static bool read_scenery_file(const std::string& path, std::vector<u8>& d) {
     std::vector<u8> in;
-    if (!plat::read_file(plat::join(saves_dir(), game_id + ".cenario"), in) || in.size() < 16 || memcmp(in.data(), "NBCZ", 4)) return;
+    if (!plat::read_file(path, in) || in.size() < 16 || memcmp(in.data(), "NBCZ", 4)) return false;
     int n = 0;
     char* raw = stbi_zlib_decode_malloc((const char*)in.data() + 8, (int)in.size() - 8, &n);
-    if (!raw) return;
-    std::vector<u8> d((u8*)raw, (u8*)raw + n);
+    if (!raw) return false;
+    d.assign((u8*)raw, (u8*)raw + n);
     free(raw);
-    m.wide_import(d);
+    return true;
+}
+
+void GamePlayer::scenery_load() {
+    if (in_studio || fidelity() || game_id.empty()) return;
+    std::vector<u8> d;
+    // the game's map (made by the Studio when exporting): places the player has not been to yet
+    if (cfg.getb("mapa_do_jogo", true) && read_scenery_file(plat::join(base_dir, "config/mapa_cenario.cenario"), d)) {
+        m.wide_import(d, true);
+        atlas_places = 0;
+        for (auto& sc : m.wide_scenes) atlas_places += sc.atlas;
+    }
+    // what this player saw in earlier sessions
+    if (cfg.getb("cenario_salvo", true) && read_scenery_file(plat::join(saves_dir(), game_id + ".cenario"), d)) m.wide_import(d);
 }
 
 // ------------------------------------------------------------------ link cable (menu)

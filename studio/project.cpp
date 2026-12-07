@@ -1,3 +1,4 @@
+#include "../core/mapper.h"
 #include "project.h"
 #include "perfis.h"
 #include "../common/video.h"
@@ -726,6 +727,9 @@ bool Project::step_export(const std::string& games_root, const Toolchain& tc, Bu
             plat::write_text(plat::join(out_dir, "config/funcoes.csv"), csv);
         }
     }
+    // the scenery map for the widescreen picture: the Studio plays the game by itself and keeps every place
+    // it sees (made once, kept in analise/ while the ROM stays the same)
+    if (!map_scenery_export(out_dir, log) && log.line) log.line("Aviso: o mapa do cenário não foi feito; o jogo funciona normalmente sem ele.");
     if (ini.getb("instalador", true)) {
         std::string inst, ierr;
         bool ok = tc.win_target() ? make_installer_windows(out_dir, games_root, tc, log, ierr, inst) : make_deb(out_dir, games_root, log, ierr, inst);
@@ -1011,6 +1015,51 @@ void Project::set_user_function_name(int bank, int addr, const std::string& name
     std::string t = "; nomes dados às funções no Raio-X do NativeBoy Studio (formato .sym: banco:endereço nome)\n";
     for (auto& kv : names) t += kv.first + " " + kv.second + "\n";
     plat::write_text(path("analise/nomes_usuario.sym"), t);
+}
+
+// ---------------------------------------------------------------- the scenery map (widescreen)
+extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);
+
+bool Project::map_scenery_export(const std::string& out_dir, BuildLog& log) {
+    const int secs = map_seconds >= 0 ? map_seconds : (ini.getb("mapear_cenario", true) ? ini.geti("mapa_segundos", 120) : 0);
+    const std::string dst = plat::join(out_dir, "config/mapa_cenario.cenario");
+    if (secs <= 0) { plat::remove_file(dst); return true; }
+    // the same ROM and the same time: the map made before is still good
+    u32 crc = 0;
+    for (u8 b : rom) crc = (crc * 31u) ^ b;
+    char key[64]; snprintf(key, sizeof key, "%08X-%d-%d", crc, secs, MAP_VERSION);
+    const std::string cache = path("analise/mapa_cenario.cenario");
+    if (ini.get("mapa_chave", "") != key || !plat::file_exists(cache)) {
+        if (log.line) log.line("Mapeando o cenário para a tela larga: o Studio joga sozinho " + std::to_string(secs) + " s, com 4 exploradores em volta...");
+        std::vector<u8> raw; std::string err; gb::MapStats st;
+        const int frames = secs * 60;
+        bool ok = gb::map_scenery(rom, frames, raw, err, [&](int f) {
+            if (log.progress) log.progress(0.5f + 0.4f * f / frames);
+            return !(log.cancel && *log.cancel);
+        }, &st, ini.getb("sgb", true));
+        if (!ok) { if (log.line) log.line("Mapa do cenário: " + err); return false; }
+        if (st.places == 0 || raw.size() < 64) {
+            if (log.line) log.line("Mapa do cenário: o jogo não mostrou cenário que role (nada a mapear).");
+            plat::remove_file(dst);
+            return true;
+        }
+        int clen = 0;
+        unsigned char* c = stbi_zlib_compress(raw.data(), (int)raw.size(), &clen, 6);
+        if (!c) return false;
+        std::vector<u8> out(8 + (size_t)clen);
+        const uint32_t n = (uint32_t)raw.size();
+        memcpy(out.data(), "NBCZ", 4); memcpy(out.data() + 4, &n, 4); memcpy(out.data() + 8, c, (size_t)clen);
+        free(c);
+        plat::write_file(cache, out.data(), out.size());
+        ini.set("mapa_chave", key);
+        ini.seti("mapa_lugares", st.places);
+        ini.seti("mapa_pedacos", (int)st.pieces);
+        save();
+        if (log.line) log.line("Mapa do cenário: " + std::to_string(st.places) + " lugares, " + fmt_num((int)st.pieces) + " pedaços de 32x32 (" +
+                               fmt_num((int)(out.size() / 1024)) + " KB).");
+    } else if (log.line) log.line("Mapa do cenário: o de antes continua valendo (" + std::to_string(ini.geti("mapa_lugares", 0)) + " lugares).");
+    plat::make_dirs(plat::join(out_dir, "config"));
+    return plat::copy_file(cache, dst);
 }
 
 static void png_to_mem(void* ctx, void* data, int size) { auto* v = (std::vector<u8>*)ctx; v->insert(v->end(), (u8*)data, (u8*)data + size); }

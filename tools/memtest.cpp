@@ -3,6 +3,7 @@
 //   memtest scout rom                look-ahead: what is predicted beyond the wide picture vs what appears later
 //   memtest persist rom              remembered places saved and loaded in a new session
 #include "../core/gb.h"
+#include "../core/mapper.h"
 #include "../core/apu.h"
 #include <cstdio>
 #include <cstdlib>
@@ -24,8 +25,10 @@ static size_t X(int x, int y) { return (size_t)(y + Machine::XY0) * Machine::XW 
 // compares remembered/predicted pixels with what the game really shows once they are on screen
 // (well inside the screen and away from where the test ROMs wrap their map, where they draw wrong tiles for a moment)
 // Ground truth for scroll_test / reloc_test: world column c always uses tile (c mod 15) + 1 (tiles at $8000)
+static bool explora = false;     // explora_test.gb: sky and ground rows (tile 16) above and below
 static u32 truth(const Machine& m, int wx, int wy) {
     int c = (int)(((wx >> 3) % 15 + 15) % 15) + 1, tx = wx & 7, ty = wy & 7;
+    if (explora && ((wy >> 3) < 2 || (wy >> 3) >= 16)) c = 16;
     const u8* d = &m.vram[0][c * 16 + ty * 2];
     int ci = (((d[1] >> (7 - tx)) & 1) << 1) | ((d[0] >> (7 - tx)) & 1);
     return m.dmg_palette[(m.io[0x47] >> (ci * 2)) & 3];
@@ -70,6 +73,7 @@ int main(int argc, char** argv) {
     if (argc < 3) return 2;
     std::ifstream f(argv[2], std::ios::binary);
     rom.assign(std::istreambuf_iterator<char>(f), {});
+    explora = rom.size() > 0x140 && !memcmp(&rom[0x134], "EXPLORA", 7);
     std::string mode = argv[1];
     if (mode == "sprites") {
         auto mp = boot(true); Machine& m = *mp;
@@ -124,6 +128,38 @@ int main(int argc, char** argv) {
             printf("%s: mostrados=%ld corretos=%ld (%.2f%%) quadros=%d\n", names[v], shown, good, shown ? 100.0 * good / shown : 0.0, frames_ok);
         }
         return 0;
+    }
+    if (mode == "mapa") {
+        // the Studio's map: the game is played by itself first and every place is kept; a new session
+        // that loads it (no explorers, no session memory) has the sides complete while standing still
+        std::vector<u8> atlas; std::string err; MapStats st;
+        if (!map_scenery(rom, 3000, atlas, err, nullptr, &st)) { printf("erro: %s\n", err.c_str()); return 1; }
+        float cov[2] = {0, 0}; long shown[2] = {0, 0}, good[2] = {0, 0};
+        for (int v = 0; v < 2; v++) {
+            auto mp = boot(true); Machine& m = *mp;
+            if (v == 1) m.wide_import(atlas, true);
+            int n = 0;
+            for (int fr = 1; fr <= 240; fr++) {
+                m.buttons = 0;
+                frame(m);
+                if (fr < 60) continue;
+                long k = 0, t = 0;
+                for (int y = 0; y < 128; y++) for (int x = -Machine::XX0; x < Machine::XW - Machine::XX0; x++) {
+                    if (x >= 0 && x < 160) continue;
+                    t++;
+                    if (!m.xknown[X(x, y)]) continue;
+                    k++;
+                    if (fr % 10 == 0) { shown[v]++; good[v] += m.fbx[X(x, y)] == truth(m, m.world_x + x, m.world_y + y); }
+                }
+                cov[v] += (float)k / t; n++;
+            }
+            cov[v] /= n;
+        }
+        printf("mapa: lugares=%d pedacos=%zu quadros=%d tamanho=%zuKB\n", st.places, st.pieces, st.frames, atlas.size() / 1024);
+        printf("nova_sessao_parado: sem_mapa=%.0f%% com_mapa=%.0f%% corretos_com_mapa=%.2f%%\n", 100 * cov[0], 100 * cov[1], shown[1] ? 100.0 * good[1] / shown[1] : 0.0);
+        const bool ok = cov[1] > 0.9f && cov[1] > cov[0] + 0.3f && shown[1] && good[1] * 1000 >= shown[1] * 995;
+        printf("%s\n", ok ? "MAPA OK" : "MAPA FALHOU");
+        return ok ? 0 : 1;
     }
     if (mode == "explorar") {
         // explora_test.gb: the world only scrolls while Left/Right is held. The player stands still for a

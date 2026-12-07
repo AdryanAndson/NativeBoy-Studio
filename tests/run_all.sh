@@ -190,6 +190,21 @@ if [ -x "$N/build/host/memtest" ] && [ -f "$N/tests/roms/sprite_test.gb" ]; then
     ok "Memória do cenário: olhar adiante e memória salva (scroll_test.gb)" "corretos fora da tela: simples ${s1}%, olhar adiante ${s2}% (mostra $((n2 * 100 / n1 - 100))% a mais), memória da sessão anterior ${s3}%"
   else ko "Memória do cenário: olhar adiante e memória salva" "$(echo "$v" | tr '\n' ' ')"; fi
 fi
+# Widescreen: the Studio's map of the scenery (a new session already has the sides complete)
+if [ -x "$N/build/host/memtest" ] && [ -f "$N/tests/roms/explora_test.gb" ]; then
+  o=$("$N/build/host/memtest" mapa "$N/tests/roms/explora_test.gb")
+  if echo "$o" | grep -q "MAPA OK"; then ok "Memória do cenário: mapa feito pelo Studio (explora_test.gb)" "$(echo "$o" | grep -v OK | tr '\n' ' ')"
+  else ko "Memória do cenário: mapa feito pelo Studio (explora_test.gb)" "$(echo "$o" | tr '\n' ' ')"; fi
+fi
+# ... and the map ships with the exported game
+if [ -n "$PP" ] && [ -x "$PP/NativeBoyStudio" ] && [ -f "$N/tests/roms/explora_test.gb" ]; then
+  T=$(mktemp -d)
+  HOME="$T/home" XDG_DATA_HOME= "$PP/NativeBoyStudio" --convert "$N/tests/roms/explora_test.gb" --export --mapa 30 --frames 200 --projects "$T/p" --games "$T/j" > "$T/c.log" 2>&1
+  if [ -s "$T/j/Explora/config/mapa_cenario.cenario" ] && grep -q "Mapa do cenário:" "$T/c.log"; then
+    ok "Mapa do cenário junto com o jogo exportado" "$(grep -m1 'Mapa do cenário:' "$T/c.log" | cut -c1-150)"
+  else ko "Mapa do cenário junto com o jogo exportado" "$(tail -2 "$T/c.log" | tr '\n' ' ')"; fi
+  rm -rf "$T"
+fi
 # Widescreen: explorers complete the scenery at the sides while the player stands still (explora_test.gb)
 if [ -x "$N/build/host/memtest" ] && [ -f "$N/tests/roms/explora_test.gb" ]; then
   o=$("$N/build/host/memtest" explorar "$N/tests/roms/explora_test.gb")

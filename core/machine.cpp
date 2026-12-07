@@ -133,6 +133,15 @@ void Machine::reset() {
     io[0x00] = 0x30; io[0x02] = 0x7E; io[0x07] = 0xF8;
     io[0x40] = 0x91; io[0x41] = 0x85; io[0x47] = 0xFC; io[0x48] = 0xFF; io[0x49] = 0xFF;
     cycles = 0; frames = 0; synced = 0; next_event = 0;
+    // widescreen: a reset starts the tile map tracking over (the frame counter starts again); the screen
+    // seen so far is kept among the places, and the next screen is looked up among them
+    if (wide_places) wide_archive_scene();
+    world_clear();
+    memset(map_tile_frame, 0, sizeof map_tile_frame); memset(map_col_frame, 0, sizeof map_col_frame);
+    memset(map_row_frame, 0, sizeof map_row_frame);
+    memset(map_col_behind, 0, sizeof map_col_behind); memset(map_row_behind, 0, sizeof map_row_behind);
+    scene_start = 0; lcd_off_frame = 0; lcd_was_off = false;
+    reloc_pending = wide_places && !wide_scenes.empty() ? 45 : 0;
     serial_out.clear();
     fb_stats = FallbackStats();
     missing_seen.assign(cart.rom.size(), 0);
@@ -752,7 +761,8 @@ void Machine::wide_memory_pass() {
         if (new_scene_start) { map_rebase(); scene_start = new_scene_start; new_scene_start = 0; }
         if (reloc_pending > 0) {
             reloc_pending--;
-            if (wide_relocate(rsx, rsy)) reloc_pending = 0;
+            // (with a big map of the game, the search costs more: every third frame is enough)
+            if ((wide_scenes.size() <= 24 || reloc_pending % 3 == 0) && wide_relocate(rsx, rsy)) reloc_pending = 0;
         }
         u64 last_key = ~0ULL; std::vector<u32>* last_chunk = nullptr;     // neighbouring pixels share a chunk
         auto cell = [&](int wx, int wy, bool create) -> u32* {
@@ -1218,7 +1228,8 @@ void Machine::ppu_render_range(int xs, int xe) {
                     const int mi = (py >> 3) * 32 + ((px >> 3) & 31);
                     old_map = !tile_here(mpi, mi, line_cam_x + x - (px & 7), line_cam_y + y - (py & 7));
                 } else
-                    old_map = !vis && (map_col_frame[mpi][(px >> 3) & 31] < line_fresh_min ||
+                    old_map = !vis && (map_col_frame[mpi][(px >> 3) & 31] == 0 ||   // (never written since power-on)
+                                       map_col_frame[mpi][(px >> 3) & 31] < line_fresh_min ||
                                        (map_col_behind[mpi][(px >> 3) & 31] && ((x >= 160 && wide_dir_x > 0) || (x < 0 && wide_dir_x < 0))));
                 if (old_map) {
                     if (wide_edge) edge_fill = stale = true;
@@ -1389,12 +1400,16 @@ bool Machine::load_state(const std::vector<u8>& s, bool keep_scene) {
     // Going back in time (keep_scene), only what is on the real screen is sure: the sides come from the
     // remembered scenery, which is kept
     map_rebase();
+    // a state from disk with remembered places around (the game's map, earlier sessions): the parts of the
+    // map off the screen may hold anything, so the sides come from the memory of the place instead
+    const bool look_up = !keep_scene && wide_places && !wide_scenes.empty();
     for (int mp = 0; mp < 2; mp++)
         for (int mi = 0; mi < 1024; mi++) {
             const int rel = ((mi & 31) * 8 - io[0x43]) & 255, rrel = ((mi >> 5) * 8 - io[0x42]) & 255;
             const bool on_screen = (rel < 160 || rel > 248) && (rrel < 144 || rrel > 248);
-            map_tile_frame[mp][mi] = !keep_scene || on_screen ? (u32)frames + 1 : 0;
+            map_tile_frame[mp][mi] = (!keep_scene && !look_up) || on_screen ? (u32)frames + 1 : 0;
         }
+    if (look_up) reloc_pending = 45;
     if (scene_start > (u32)frames + 1) scene_start = (u32)frames + 1;
     return true;
 }
@@ -1437,12 +1452,17 @@ void Machine::wide_archive_scene() {
     sc.frame = (u32)frames;
     sc.cam_x = world_x; sc.cam_y = world_y;
     wide_scenes.push_back(std::move(sc));
-    // at most 8 places and ~24 MB of memory; the oldest are forgotten first
-    size_t total = 0;
-    for (auto& w : wide_scenes) total += w.world.size();
-    while (wide_scenes.size() > 24 || (total > 4096 && wide_scenes.size() > 1)) {
-        total -= wide_scenes.front().world.size();
-        wide_scenes.erase(wide_scenes.begin());
+    // at most wide_max_scenes places and wide_max_chunks pieces (8 KB each); the oldest visited are
+    // forgotten first. Places from the game's map (atlas) are kept: they are not counted
+    for (;;) {
+        size_t n = 0, total = 0, oldest = wide_scenes.size();
+        for (size_t i = 0; i < wide_scenes.size(); i++) {
+            if (wide_scenes[i].atlas) continue;
+            n++; total += wide_scenes[i].world.size();
+            if (oldest == wide_scenes.size()) oldest = i;
+        }
+        if (n <= 1 || (n <= wide_max_scenes && total <= wide_max_chunks)) break;
+        wide_scenes.erase(wide_scenes.begin() + oldest);
     }
 }
 
@@ -1451,30 +1471,31 @@ std::vector<u8> Machine::wide_export() const {
     std::vector<u8> d;
     auto put = [&](const void* p, size_t n) { const u8* b = (const u8*)p; d.insert(d.end(), b, b + n); };
     put("NBWORLD2", 8);
-    u32 n = (u32)wide_scenes.size() + (world.size() >= 4 ? 1 : 0);
+    u32 n = (world.size() >= 4 ? 1 : 0);
+    for (auto& sc : wide_scenes) n += !sc.atlas;
     put(&n, 4);
     auto scene = [&](const std::unordered_map<u64, std::vector<u32>>& w, int cx, int cy) {
         int32_t c[2] = {cx, cy}; u32 k = (u32)w.size();
         put(c, 8); put(&k, 4);
         for (auto& kv : w) { put(&kv.first, 8); put(kv.second.data(), 2048 * 4); }
     };
-    for (auto& sc : wide_scenes) scene(sc.world, sc.cam_x, sc.cam_y);
+    for (auto& sc : wide_scenes) if (!sc.atlas) scene(sc.world, sc.cam_x, sc.cam_y);
     if (world.size() >= 4) scene(world, world_x, world_y);
     return d;
 }
 
-bool Machine::wide_import(const std::vector<u8>& d) {
+bool Machine::wide_import(const std::vector<u8>& d, bool atlas) {
     size_t p = 0;
     auto get = [&](void* o, size_t n) { if (p + n > d.size()) return false; memcpy(o, &d[p], n); p += n; return true; };
     char mg[8];
     if (!get(mg, 8) || memcmp(mg, "NBWORLD2", 8)) return false;
     u32 n = 0;
-    if (!get(&n, 4) || n > 64) return false;
+    if (!get(&n, 4) || n > 1024) return false;
     std::vector<WideScene> in;
     for (u32 i = 0; i < n; i++) {
         int32_t c[2]; u32 k = 0;
         if (!get(c, 8) || !get(&k, 4) || k > 8192) return false;
-        WideScene sc; sc.cam_x = c[0]; sc.cam_y = c[1]; sc.imported = true;
+        WideScene sc; sc.cam_x = c[0]; sc.cam_y = c[1]; sc.imported = true; sc.atlas = atlas;
         for (u32 j = 0; j < k; j++) {
             u64 key; std::vector<u32> v(2048);
             if (!get(&key, 8) || !get(v.data(), 2048 * 4)) return false;
@@ -1547,12 +1568,13 @@ bool Machine::wide_relocate(int rsx, int rsy) {
                 if (!full || flat) continue;
                 u64 pos = ((u64)(u32)(cx * 32 + bx * 8) << 32) | (u32)(cy * 32 + by * 8);
                 auto& v = sc.index[block_hash(b)];
-                if (v.size() < 64) v.push_back(pos);
+                if (v.size() < 256) v.push_back(pos);      // (repeating scenery: many spots per block)
             }
         }
     }
     // every screen block, at every alignment, votes for the place and offset it would come from
-    int best_scene = -1; u64 best_off = 0; int best_votes = 0;
+    struct Cand { int scene; u64 off; int votes; long long d; };
+    std::vector<Cand> cands;
     for (size_t si = 0; si < wide_scenes.size(); si++) {
         WideScene& sc = wide_scenes[si];
         if (sc.index.empty()) continue;
@@ -1575,13 +1597,12 @@ bool Machine::wide_relocate(int rsx, int rsy) {
                     ++votes[((u64)(u32)wx << 32) | (u32)wy];
                 }
             }
-        // repeating scenery matches at several offsets: among the strongest, the one nearest to where the
-        // player left this place wins
+        // repeating scenery matches at several offsets: all the strong ones are candidates; the one nearest
+        // to where the player left this place comes first (memory loaded from disk or the game's map: the
+        // spot with the most remembered scenery around the screen)
         int top = 0;
         for (auto& kv : votes) top = std::max(top, kv.second);
-        if (top < 8 || top <= best_votes) continue;
-        // (memory loaded from the save folder: the spot with the most remembered scenery around the screen)
-        long long best_d = 0; u64 off = 0; bool have = false;
+        if (top < 8) continue;
         for (auto& kv : votes) {
             if (kv.second * 10 < top * 9) continue;
             int wx = (int)(int32_t)(u32)(kv.first >> 32), wy = (int)(int32_t)(u32)kv.first;
@@ -1597,29 +1618,43 @@ bool Machine::wide_relocate(int rsx, int rsy) {
                     }
                 d = -known;
             }
-            if (!have || d < best_d) { best_d = d; off = kv.first; have = true; }
+            cands.push_back({(int)si, kv.first, kv.second, d});
         }
-        best_votes = top; best_off = off; best_scene = (int)si;
     }
-    if (best_scene < 0 || best_votes < 8) return false;
-    // check the whole screen against that place before trusting it
+    if (cands.empty()) return false;
+    // the strongest places first; within a place, the preferred spot first
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+        if (a.scene != b.scene) return a.votes > b.votes;
+        return a.d < b.d;
+    });
+    // check the whole screen against a candidate before trusting it (the first that agrees wins)
+    int best_scene = -1, ox = 0, oy = 0;
+    for (size_t ci = 0; ci < cands.size() && ci < 24; ci++) {
+        WideScene& sc = wide_scenes[cands[ci].scene];
+        const int cx0 = (int)(int32_t)(u32)(cands[ci].off >> 32), cy0 = (int)(int32_t)(u32)cands[ci].off;
+        int same = 0, overlap = 0;
+        for (int y = 0; y < 144; y += 2) for (int x = 0; x < 160; x += 2) {
+            if (!ok[y * 160 + x]) continue;
+            int wx = cx0 + x, wy = cy0 + y;
+            auto it = sc.world.find(((u64)(u32)(wx >> 5) << 32) | (u32)(wy >> 5));
+            if (it == sc.world.end()) continue;
+            u32 c = it->second[(size_t)((wy & 31) * 32 + (wx & 31))];
+            if (!(c & 0x80)) continue;
+            overlap++;
+            same += (c & 0x1F) == val[y * 160 + x];
+        }
+        if (overlap < 1500 || same < overlap * 97 / 100) continue;
+        best_scene = cands[ci].scene; ox = cx0; oy = cy0;
+        break;
+    }
+    if (best_scene < 0) return false;
     WideScene& sc = wide_scenes[best_scene];
-    int ox = (int)(int32_t)(u32)(best_off >> 32), oy = (int)(int32_t)(u32)best_off;
-    int same = 0, overlap = 0;
-    for (int y = 0; y < 144; y += 2) for (int x = 0; x < 160; x += 2) {
-        if (!ok[y * 160 + x]) continue;
-        int wx = ox + x, wy = oy + y;
-        auto it = sc.world.find(((u64)(u32)(wx >> 5) << 32) | (u32)(wy >> 5));
-        if (it == sc.world.end()) continue;
-        u32 c = it->second[(size_t)((wy & 31) * 32 + (wx & 31))];
-        if (!(c & 0x80)) continue;
-        overlap++;
-        same += (c & 0x1F) == val[y * 160 + x];
-    }
-    if (overlap < 1500 || same < overlap * 97 / 100) return false;
     // welcome back: this place's memory becomes the current one, with the camera where the screen is
-    world.swap(sc.world);                              // (what was seen since the change is the same place)
-    wide_scenes.erase(wide_scenes.begin() + best_scene);
+    if (sc.atlas) world = sc.world;                    // the game's map stays for the next visit too
+    else {
+        world.swap(sc.world);                          // (what was seen since the change is the same place)
+        wide_scenes.erase(wide_scenes.begin() + best_scene);
+    }
     world_x = ox; world_y = oy;
     world_ref_scx = rsx; world_ref_scy = rsy;
     reloc_count++;

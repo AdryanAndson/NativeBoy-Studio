@@ -1,6 +1,7 @@
 # NativeBoy - "explore the scenery" test ROM (public domain)
 # A world that scrolls only when the player holds Left or Right (1 pixel per frame), endless both ways.
-# World column c uses tile (c mod 15) + 1, like scroll_test, so the tests know the truth of every pixel.
+# World column c uses tile (c mod 15) + 1, like scroll_test, so the tests know the truth of every pixel;
+# the top 2 and bottom 2 rows of tiles are sky and ground (tile 16, plain), so places have a height.
 # Like many games, it only draws the column that is about to come into view; columns that leave the
 # screen are left as they are (stale). Standing still, nothing beyond the 21 columns of the first screen is
 # drawn (the rest of the map is never written: it holds whatever was there).
@@ -55,8 +56,8 @@ prog = [
     'di', ('ld sp,', 0xFFFE),
     ':waitvb', ('ldh a,', 0x44), ('cp', 144), ('jr c,', 'waitvb'),
     'xor a', ('ldh ,a', 0x40),                                      # screen off
-    ('ld hl,', 0x8000), ('ld de,', 'tiles'), ('ld b,', 0),          # 16 tiles (256 bytes)
-    ':ct', 'ld a,[de]', 'ld [hl+],a', 'inc de', 'dec b', ('jr nz,', 'ct'),
+    ('ld hl,', 0x8000), ('ld de,', 'tiles'), ('ld bc,', 17 * 16),   # 17 tiles
+    ':ct', 'ld a,[de]', 'ld [hl+],a', 'inc de', 'dec bc', 'ld a,b', 'or c', ('jr nz,', 'ct'),
     'xor a', ('ldh ,a', TMPC), ('ldh ,a', TMPM),                     # the 21 columns of the first screen
     ':ic', ('ldh a,', TMPC), 'ld c,a', ('ldh a,', TMPM), 'inc a', ('call', 'writecol'),
     ('ldh a,', TMPM), 'inc a', ('cp', 15), ('jr nz,', 'n1'), 'xor a', ':n1', ('ldh ,a', TMPM),
@@ -83,9 +84,13 @@ prog = [
     'inc a', ('call', 'writecol'),
     ':l1', ('ldh a,', 0x43), 'dec a', ('ldh ,a', 0x43),
     ('jp', 'loop'),
-    # writecol: a = tile, c = map column; 18 rows
-    ':writecol', 'push bc', ('ld hl,', 0x9800), ('ld b,', 0), 'add hl,bc', ('ld de,', 32), ('ld b,', 18),
-    ':wc', 'ld [hl],a', 'add hl,de', 'dec b', ('jr nz,', 'wc'), 'pop bc', 'ret',
+    # writecol: a = tile, c = map column; 18 rows: 2 of sky (tile 16), 14 of the column's tile, 2 of ground
+    ':writecol', 'push bc', ('ldh ,a', 0x86), ('ld hl,', 0x9800), ('ld b,', 0), 'add hl,bc', ('ld de,', 32),
+    ('ld a,', 16), 'ld [hl],a', 'add hl,de', 'ld [hl],a', 'add hl,de',
+    ('ldh a,', 0x86), ('ld b,', 14),
+    ':wc', 'ld [hl],a', 'add hl,de', 'dec b', ('jr nz,', 'wc'),
+    ('ld a,', 16), 'ld [hl],a', 'add hl,de', 'ld [hl],a',
+    'pop bc', 'ret',
     ':tiles',
 ]
 
@@ -97,6 +102,7 @@ def tiles():
             lo = (k * 37 + row * 23) & 0xFF
             hi = ((k * 11) ^ (row * 45) ^ (0x80 >> (k % 8))) & 0xFF
             t += bytes([lo, hi])
+    t += bytes([0xFF, 0x00] * 8)                                     # tile 16: sky and ground (plain)
     return t
 
 

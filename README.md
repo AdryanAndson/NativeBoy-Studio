@@ -47,6 +47,13 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.24 (mapa do cenário feito pelo Studio):
+- Mapear o cenário: ao exportar, o Studio joga o jogo sozinho, bem rápido (por padrão 2 minutos de jogo; dá para escolher 1, 2, 5 ou 10), andando em trechos longos, passando por menus e com os quatro exploradores em volta, e guarda todos os lugares que viu. Esse mapa vai junto com o jogo exportado (config/mapa_cenario.cenario): na tela larga, as laterais aparecem completas desde a primeira vez que o jogador chega num lugar, mesmo parado e sem nenhuma sessão anterior. Converter > Exportar > "Mapear o cenário para a tela larga". O mapa é feito uma vez e reaproveitado enquanto a ROM for a mesma ("Mapear de novo" refaz).
+- O mapa que veio com o jogo nunca é esquecido (os lugares visitados pelo jogador continuam com o limite de antes) e não é gravado de novo no save; no menu do jogo, "Usar o mapa do cenário que veio com o jogo" liga e desliga.
+- Reconhecer lugares ficou mais certeiro em cenários que se repetem: em vez de testar só o lugar mais votado, o jogo confere vários candidatos contra a tela inteira e fica com o primeiro que bate.
+- Correções na memória do cenário: partes do mapa de vídeo que o jogo nunca escreveu não são mais tomadas como cenário logo depois de ligar; reiniciar o jogo recomeça o controle do mapa (antes podia mostrar faixas vazias nas laterais); ao carregar um momento salvo, se houver lugares lembrados, as laterais vêm da memória do lugar.
+- Teste novo: numa sessão nova, parado, as laterais iam de 4% completas (sem mapa) a 100% (com o mapa feito pelo Studio), com 100% do cenário mostrado conferindo com o real.
+
 Novidades da versão 1.23 (cenário completo na tela larga):
 - Explorar o cenário em volta: quatro cópias invisíveis do jogo andam para a esquerda, a direita, para cima e para baixo a partir de onde você está, e o que elas veem completa as laterais da tela larga — mesmo parado ou acabando de entrar numa área, e não só na direção em que a tela rola. O seu jogo não muda em nada: o que elas veem fica marcado como previsto, e o que você mesmo vê sempre tem prioridade. Na versão nativa essas cópias rodam como código nativo e custam pouco, por isso já vem ligado no computador (no celular é opção, por causa da bateria). Menu > Imagem > Widescreen > "Explorar o cenário em volta".
 - Medidor "Cenário completo nas áreas extras": mostra, em porcentagem, quanto das laterais (e de cima/baixo na expansão vertical) está mostrando cenário de verdade.

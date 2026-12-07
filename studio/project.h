@@ -30,6 +30,11 @@ bool write_zip(const std::string& path, const std::vector<std::pair<std::string,
 
 struct Project {
     // names given to functions in the Studio's Raio-X (analise/nomes_usuario.sym), key "BB:AAAA"
+    // the scenery map that ships with the exported game (widescreen): map_seconds = how long the Studio
+    // plays by itself (-1: from the project's settings; 0: no map)
+    int map_seconds = -1;
+    static const int MAP_VERSION = 1;
+    bool map_scenery_export(const std::string& out_dir, BuildLog& log);
     std::map<std::string, std::string> user_function_names() const;
     void set_user_function_name(int bank, int addr, const std::string& name);
     std::map<std::string, std::string> user_function_notes() const;      // notes, key "BB:AAAA"

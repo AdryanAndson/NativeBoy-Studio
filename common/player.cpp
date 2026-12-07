@@ -1699,6 +1699,10 @@ void GamePlayer::draw_menu_content(float uis, bool fid) {
                     bool v = cfg.getb("cenario_frente", true);
                     if (ui::check("Cenário à frente (o jogo olha adiante por você)", &v)) { cfg.set("cenario_frente", v ? "1" : "0"); cfg.save(); scout.reset(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Uma cópia invisível do jogo roda um pouco adiante, andando na direção em que a tela está rolando,\ne o cenário que ela vê já aparece nas laterais antes de você chegar. Nada muda no seu jogo.\nUsa mais processador; desligue em computadores fracos.");
+                    v = cfg.getb("mapa_do_jogo", true);
+                    if (ui::check("Usar o mapa do cenário que veio com o jogo", &v)) { cfg.set("mapa_do_jogo", v ? "1" : "0"); cfg.save(); }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("O NativeBoy Studio jogou este jogo sozinho antes de exportar e guardou os lugares que viu:\nas laterais já aparecem completas até em lugares onde você ainda não foi.\n(Vale a partir da próxima vez que o jogo for aberto.)");
+                    if (atlas_places) { ImGui::SameLine(); ImGui::TextDisabled("(%d lugares)", atlas_places); }
                     v = cfg.getb("explorar_cenario", explore_default());
                     if (ui::check("Explorar o cenário em volta (completa as laterais)", &v)) { cfg.set("explorar_cenario", v ? "1" : "0"); cfg.save(); explorer.reset(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quatro cópias invisíveis do jogo andam para a esquerda, a direita, para cima e para baixo a partir\nde onde você está, e o que elas veem completa as laterais, mesmo parado ou acabando de entrar numa área.\nNa versão nativa isso custa pouco e já vem ligado. Nada muda no seu jogo.");

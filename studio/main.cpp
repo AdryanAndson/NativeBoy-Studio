@@ -25,7 +25,7 @@
 #include <map>
 #include <memory>
 
-#define NB_VERSION "1.23.0"
+#define NB_VERSION "1.24.0"
 #ifdef _WIN32
 #define NB_PLAT "Windows x64"
 #define NB_TOOLCHAIN "GCC (w64devkit, incluído)"
@@ -1455,6 +1455,25 @@ void App::draw_convert() {
         if (ImGui::Checkbox("Gerar também um instalador (Windows: Instalar.exe; Linux: pacote .deb)", &inst)) { proj->ini.set("instalador", inst ? "1" : "0"); proj->save(); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cria \"Meus Jogos/Instaladores\" com um instalador de verdade para o jogo:\n- Windows: instala para o usuário (sem administrador), cria atalhos e aparece em \"Aplicativos instalados\" com desinstalador.\n- Linux: pacote .deb que instala em /opt e aparece no menu de aplicativos; os saves ficam em ~/.local/share/nativeboy.");
     }
+    {   // the scenery map for the widescreen picture (made once, while the ROM stays the same)
+        bool mp = proj->ini.getb("mapear_cenario", true);
+        if (ImGui::Checkbox("Mapear o cenário para a tela larga (o Studio joga sozinho antes de exportar)", &mp)) { proj->ini.set("mapear_cenario", mp ? "1" : "0"); proj->save(); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("O Studio joga o jogo sozinho, bem rápido, com exploradores andando em volta, e guarda os lugares que viu.\nO mapa vai junto com o jogo exportado: na tela larga, as laterais já aparecem completas\naté onde o jogador ainda não foi. É feito uma vez e reaproveitado enquanto a ROM for a mesma.");
+        if (mp) {
+            static const int secs[] = {60, 120, 300, 600};
+            static const char* names[] = {"1 minuto de jogo", "2 minutos de jogo", "5 minutos de jogo", "10 minutos de jogo"};
+            int cur = 1, have = proj->ini.geti("mapa_segundos", 120);
+            for (int k = 0; k < 4; k++) if (secs[k] == have) cur = k;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(190);
+            if (ImGui::Combo("##mapa_tempo", &cur, names, 4)) { proj->ini.seti("mapa_segundos", secs[cur]); proj->save(); }
+            if (proj->ini.geti("mapa_lugares", 0) > 0) {
+                ImGui::TextDisabled("   Mapa atual: %d lugares, %d pedaços de cenário.", proj->ini.geti("mapa_lugares", 0), proj->ini.geti("mapa_pedacos", 0));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Mapear de novo na próxima exportação")) { proj->ini.set("mapa_chave", ""); proj->save(); }
+            }
+        }
+    }
     if (ImGui::Button("Exportar para Meus Jogos", ImVec2(-1, 0))) run_export(false);
     {
         std::string one = proj->ini.get("exe_unico_arquivo", "");
@@ -2482,12 +2501,14 @@ void App::frame() {
 }
 
 // ------------------------------------------------------------------ command line mode
+static int cli_map_seconds = 0;     // command line: the scenery map only when asked (--mapa SECONDS)
 static int cli_convert(App& app, const std::string& rom, int dframes, int vframes, bool do_export) {
     auto say = [](const std::string& s) { printf("%s\n", s.c_str()); fflush(stdout); plat::trace(s.c_str()); };   // (NB_TRACE: also in a file)
     Project p;
     std::string err;
     plat::make_dirs(app.projects_root());
     if (!Project::create_from_rom(rom, app.projects_root(), p, err)) { say("ERRO: " + err); return 2; }
+    p.map_seconds = cli_map_seconds;
     say("Projeto: " + p.dir);
     if (!p.ini.get("nome_oficial", "").empty()) say("RECONHECIDO: " + p.ini.get("nome_oficial", ""));
     {
@@ -2587,6 +2608,7 @@ int main(int argc_, char** argv_) {
                 if (!strcmp(argv[k], "--frames") && k + 1 < argc) df = atoi(argv[k + 1]);
                 if (!strcmp(argv[k], "--verify") && k + 1 < argc) vf = atoi(argv[k + 1]);
                 if (!strcmp(argv[k], "--export")) ex = true;
+                if (!strcmp(argv[k], "--mapa") && k + 1 < argc) cli_map_seconds = atoi(argv[k + 1]);
                 if (!strcmp(argv[k], "--windows")) { ex = true; app.export_windows = true; }
                 if (!strcmp(argv[k], "--android")) { ex = true; app.export_android = true; }
                 if (!strcmp(argv[k], "--apk-github")) { ex = true; app.export_android = true; app.export_apk = true; }

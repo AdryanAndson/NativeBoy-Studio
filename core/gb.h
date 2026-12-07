@@ -191,8 +191,12 @@ struct Machine {
         u32 frame = 0;
         int cam_x = 0, cam_y = 0;    // where the camera was when the player left
         bool imported = false;       // loaded from the save folder (where the player left is not meaningful)
+        bool atlas = false;          // from the game's map made by the Studio: never forgotten, not saved again
     };
     std::vector<WideScene> wide_scenes;
+    // how many places are kept (the oldest visited are forgotten first). Places that came with the game's
+    // map (made by the Studio, see mapper.h: "atlas") do not count and are never forgotten
+    size_t wide_max_scenes = 24, wide_max_chunks = 4096;
     bool wide_places = true;         // option: remember visited places
     int reloc_pending = 0;           // frames left to look for a known place after a scene change
     u32 reloc_count = 0;             // places recognised (statistics / tests)
@@ -241,8 +245,8 @@ struct Machine {
     void wide_track_sprites();
     u32 wide_cuts = 0;               // scene changes so far
     u32 wide_moved_x = 0, wide_moved_y = 0;   // frame of the last camera movement in each axis
-    std::vector<u8> wide_export() const;      // all remembered places (for the save folder)
-    bool wide_import(const std::vector<u8>& d);
+    std::vector<u8> wide_export() const;      // remembered places (for the save folder; not the game's map)
+    bool wide_import(const std::vector<u8>& d, bool atlas = false);   // atlas: the game's map
     void wide_merge_predicted(const Machine& scout);   // scenery seen by a look-ahead copy of the game
     float wide_top_score = 0, wide_bot_score = 0;    // smoothed share of known pixels in the extra rows
     void wide_extend_pass(int rsx, int rsy);
