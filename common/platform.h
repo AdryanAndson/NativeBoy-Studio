@@ -31,6 +31,7 @@ bool dir_exists(const std::string& path);
 bool read_file(const std::string& path, std::vector<uint8_t>& out);
 bool read_text(const std::string& path, std::string& out);
 bool write_file(const std::string& path, const void* data, size_t n);
+long long file_size(const std::string& path);   // -1 when it does not exist
 bool write_text(const std::string& path, const std::string& s);
 FILE* fopen_utf8(const std::string& path, const char* mode);   // UTF-8 path (wide API on Windows)
 bool copy_file(const std::string& from, const std::string& to);

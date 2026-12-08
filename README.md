@@ -47,6 +47,23 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.27 (pausa nova, botões do celular e conversão mais rápida):
+
+- **Menu de pausa novo no PC.**
+  - O Esc (ou o botão central do controle) abre cartões grandes sobre o jogo escurecido: Continuar, Salvar, Carregar, Rebobinar, Opções e Tela inicial.
+  - Setas ou direcional escolhem, Enter ou A confirma, e Esc ou B volta ao jogo.
+  - "Opções" abre o painel completo de antes, e o Esc lá dentro volta para a pausa.
+- **Botões na tela do celular.**
+  - Novo estilo "Cristal": vidro translúcido com borda colorida.
+  - Um anel se espalha do botão a cada toque.
+  - A vibração tem força leve, média ou forte.
+  - Com o celular deitado, os botões ficam mais transparentes depois de 4 segundos sem toque e voltam no próximo toque.
+- **Conversão mais rápida.** Medição no uCity: ~29 s sem mapa e ~51 s com o mapa do cenário.
+  - O mapa do cenário agora é feito em paralelo, enquanto o jogo é compilado e conferido. Ao exportar, ele já está pronto, e o resultado é idêntico byte a byte.
+  - Bancos de código muito grandes são divididos em partes, para usar mais núcleos do processador.
+  - A compilação começa pelos arquivos maiores.
+  - Num PC de 2 núcleos, a conversão com exportação caiu de ~51 s para ~44 s. Com mais núcleos, o ganho é maior.
+
 Novidades da versão 1.26 (escolha da versão e tela do Converter mais simples):
 
 - Na tela "Converter para PC", o primeiro passo é escolher a versão do jogo em três cartões grandes, com uma prévia de como fica:

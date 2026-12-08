@@ -184,6 +184,7 @@ bool create_shortcut(const std::string& link, const std::string& name, const std
 bool make_dirs(const std::string& path) { std::error_code ec; fs::create_directories(P(path), ec); return dir_exists(path); }
 bool file_exists(const std::string& path) { std::error_code ec; return fs::is_regular_file(P(path), ec); }
 bool dir_exists(const std::string& path) { std::error_code ec; return fs::is_directory(P(path), ec); }
+long long file_size(const std::string& path) { std::error_code ec; auto n = fs::file_size(P(path), ec); return ec ? -1 : (long long)n; }
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out) {
     std::ifstream f(P(path), std::ios::binary);

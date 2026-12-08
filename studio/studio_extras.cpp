@@ -1543,6 +1543,11 @@ std::string function_cpp(const Project& p, int bank, int addr) {
     if (!plat::read_text(p.path(fn), t)) return "(o código C++ ainda não foi gerado: converta o jogo)";
     char lab[16]; snprintf(lab, sizeof lab, "\nL%04X: {", addr);
     size_t a = t.find(lab);
+    for (int part = 2; a == std::string::npos && part <= 16; part++) {     // (big banks come in parts)
+        snprintf(fn, sizeof fn, "src/bank_%02X_%d.cpp", bank, part);
+        if (!plat::read_text(p.path(fn), t)) break;
+        a = t.find(lab);
+    }
     if (a == std::string::npos) return "(esta função não está no C++ gerado: converta o jogo de novo)";
     a++;
     const size_t head = t.rfind("  // ---- ", a);

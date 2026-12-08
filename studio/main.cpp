@@ -25,7 +25,7 @@
 #include <map>
 #include <memory>
 
-#define NB_VERSION "1.26.0"
+#define NB_VERSION "1.27.0"
 #ifdef _WIN32
 #define NB_PLAT "Windows x64"
 #define NB_TOOLCHAIN "GCC (w64devkit, incluído)"
@@ -373,6 +373,7 @@ struct App {
         int vframes = prefs.geti("quadros_verificacao", 3600);
         int iters = fix_iters;
         job.start("Convertendo " + p->name + " para PC nativo", [this, p, rediscover, dframes, vframes, iters](BuildLog& log, std::string& err) {
+            p->map_prefetch_start();      // (the scenery map for the export, made on the side)
             if (p->trace.empty() || rediscover) {
                 job.set_stage("1/5 Descoberta de código", 0.0f, 0.2f);
                 if (!p->step_discover(dframes, log, err)) return false;
@@ -2710,6 +2711,7 @@ static int cli_convert(App& app, const std::string& rom, int dframes, int vframe
     BuildLog log;
     log.line = say;
     log.progress = [](float) {};
+    if (do_export) p.map_prefetch_start();
     if (p.trace.empty() && !p.step_discover(dframes, log, err)) { say("ERRO: " + err); return 4; }
     for (int it = 0; it < 3; it++) {
         if (!p.step_analyze(log, err) || !p.step_generate(log, err) || !p.step_build(app.tc, log, err) || !p.step_verify(vframes, log, err)) { say("ERRO: " + err); return 5; }

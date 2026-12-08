@@ -229,8 +229,17 @@ void GamePlayer::touch_event(const SDL_Event& e) {
         if (f.second & TB_REWIND) rewind_touch_hold = true;
         if (f.second & TB_FAST) fast_touch_hold = true;
     }
-    // a short buzz when a button is newly pressed (phones)
-    if ((touch_bits & ~before) && haptic && cfg.getb("vibrar_toque", true)) SDL_HapticRumblePlay(haptic, 0.35f, 18);
+    // a short buzz when a button is newly pressed (phones), and the ring that spreads out from it
+    const uint8_t pressed = (uint8_t)(touch_bits & ~before);
+    const uint32_t now = SDL_GetTicks();
+    if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION) touch_last_ms = now;
+    for (int i = 0; i < 8; i++) if (pressed & (1 << i)) touch_press_ms[i] = now ? now : 1;
+    if (pressed && haptic && cfg.getb("vibrar_toque", true)) {
+        const int lv = std::max(1, std::min(3, cfg.geti("vibrar_forca", 2)));
+        static const float strength[4] = {0, 0.22f, 0.35f, 0.6f};
+        static const Uint32 ms[4] = {0, 12, 18, 28};
+        SDL_HapticRumblePlay(haptic, strength[lv], ms[lv]);
+    }
 }
 
 // colour helpers for the controls
@@ -261,10 +270,27 @@ void GamePlayer::draw_touch(ImDrawList* dl) {
     const TouchPad& t = tpad;
     if (!t.on) return;
     if (!touch_edit && (menu_open || start_screen || ask_continue || splash_on || power_state)) return;
-    const float op = touch_edit ? 1.f : std::max(15, std::min(100, cfg.geti("toque_opacidade", 60))) / 100.f;
+    float op = touch_edit ? 1.f : std::max(15, std::min(100, cfg.geti("toque_opacidade", 60))) / 100.f;
+    const uint32_t now_ms = SDL_GetTicks();
+    // lying down the buttons sit over the game: left alone for a few seconds they fade a little (back at once
+    // with the next touch). Standing up they are on the body of the handheld, under the picture: they stay.
+    if (!touch_edit && t.room.h <= 0 && cfg.getb("toque_apagar", true) && touch_last_ms) {
+        const float idle = (float)(now_ms - touch_last_ms) / 1000.f;
+        if (idle > 4.f) op *= 1.f - 0.55f * std::min(1.f, (idle - 4.f) / 0.8f);
+    }
     const uint8_t held = touch_edit ? 0 : (uint8_t)(m.buttons | touch_bits);
     const ui::Pal& P = ui::pal();
-    const bool classic = cfg.get("toque_estilo", "aparelho") == "aparelho";   // "aparelho" (solid keys) or "contorno" (outlines)
+    const std::string style = cfg.get("toque_estilo", "aparelho");
+    const bool classic = style == "aparelho";       // solid keys with relief
+    const bool glass = style == "cristal";          // see-through glass with a coloured rim (else: outlines only)
+    // the ring that spreads out from a key just pressed (0.28 s)
+    auto ripple = [&](ImVec2 c, float r, int bit, ImU32 col) {
+        if (touch_edit || !touch_press_ms[bit]) return;
+        const float k = (float)(now_ms - touch_press_ms[bit]) / 280.f;
+        if (k >= 1.f) return;
+        const float e = 1.f - (1.f - k) * (1.f - k);
+        dl->AddCircle(c, r * (1.f + 0.55f * e), with_alpha(col, (1.f - k) * 0.9f), 48, std::max(2.f, r * 0.10f * (1.f - k)));
+    };
     auto A = [&](ImU32 c, float a = 1.f) { return with_alpha(c, ((c >> IM_COL32_A_SHIFT) & 255) / 255.f * a * op); };
     const ImU32 glow = ui::accent(3), ink = IM_COL32(255, 255, 255, 255);
     const ImU32 body = ui::theme_gb ? IM_COL32(48, 48, 58, 255) : IM_COL32(40, 36, 58, 255);
@@ -292,6 +318,13 @@ void GamePlayer::draw_touch(ImDrawList* dl) {
             cross(dl, c, r, w, A(body));
             cross(dl, c, r - w * 0.18f, w * 0.72f, A(mix(body, IM_COL32(255, 255, 255, 255), 0.10f)), 0, -w * 0.10f);   // light from above
             dl->AddCircleFilled(c, w * 0.42f, A(mix(body, IM_COL32(0, 0, 0, 255), 0.35f)), 24);   // the dimple in the middle
+        } else if (glass) {
+            dl->AddCircleFilled(c, t.dpad_r * 1.0f, A(IM_COL32(255, 255, 255, 18)), 64);
+            cross(dl, c, r, w, A(IM_COL32(255, 255, 255, 46)));
+            cross(dl, c, r - w * 0.2f, w * 0.6f, A(IM_COL32(255, 255, 255, 22)), 0, -w * 0.12f);   // light from above
+            const float rr = w * 0.28f;
+            dl->AddRect(ImVec2(c.x - w, c.y - r), ImVec2(c.x + w, c.y + r), A(glow, 0.75f), rr, 0, 2.f);
+            dl->AddRect(ImVec2(c.x - r, c.y - w), ImVec2(c.x + r, c.y + w), A(glow, 0.75f), rr, 0, 2.f);
         } else {
             cross(dl, c, r, w, A(IM_COL32(20, 20, 30, 120)));
             const float rr = w * 0.28f;
@@ -311,6 +344,10 @@ void GamePlayer::draw_touch(ImDrawList* dl) {
             else dl->AddTriangleFilled(ImVec2(mx, my + ay * k), ImVec2(mx - k, my - ay * k * 0.7f), ImVec2(mx + k, my - ay * k * 0.7f), ac);
         };
         arm(BTN_RIGHT, 1, 0); arm(BTN_LEFT, -1, 0); arm(BTN_UP, 0, -1); arm(BTN_DOWN, 0, 1);
+        for (int b = 0; b < 4; b++) {             // (bits 0-3: right, left, up, down)
+            static const float dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, -1, 1};
+            ripple(ImVec2(c.x + dx[b] * r * 0.62f, c.y + dy[b] * r * 0.62f), w * 0.9f, b, glow);
+        }
     }
     // ---- A and B: round keys in the theme's colours that sink when pressed
     auto key = [&](SDL_FPoint p, bool on, const char* label, ImU32 kc) {
@@ -321,6 +358,12 @@ void GamePlayer::draw_touch(ImDrawList* dl) {
             dl->AddCircleFilled(ImVec2(c.x, c.y + sh), r, A(mix(kc, IM_COL32(0, 0, 0, 255), 0.5f)), 48);   // the side of the key
             dl->AddCircleFilled(ImVec2(c.x, c.y + dy), r, A(on ? mix(kc, glow, 0.35f) : kc), 48);
             dl->AddCircleFilled(ImVec2(c.x - r * 0.28f, c.y - r * 0.30f + dy), r * 0.42f, A(IM_COL32(255, 255, 255, 40)), 32);   // shine
+        } else if (glass) {
+            dl->AddCircleFilled(c, r, A(on ? with_alpha(kc, 0.55f) : IM_COL32(255, 255, 255, 34)), 48);
+            dl->AddCircleFilled(ImVec2(c.x, c.y - r * 0.18f), r * 0.78f, A(IM_COL32(255, 255, 255, on ? 30 : 16)), 40);   // inner light
+            dl->AddCircle(c, r, A(kc, 0.95f), 48, std::max(2.f, r * 0.07f));                                        // coloured rim
+            dl->PathArcTo(c, r * 0.82f, 3.6f, 5.2f, 20);                                                            // a gleam at the top left
+            dl->PathStroke(A(IM_COL32(255, 255, 255, 120)), 0, std::max(1.5f, r * 0.05f));
         } else {
             dl->AddCircleFilled(c, r, A(on ? with_alpha(glow, 0.85f) : IM_COL32(20, 20, 30, 120)), 48);
             dl->AddCircle(c, r, A(ink, 0.85f), 48, 2.f);
@@ -333,6 +376,8 @@ void GamePlayer::draw_touch(ImDrawList* dl) {
     };
     key(t.b, held & BTN_B, "B", P.key_b);
     key(t.a, held & BTN_A, "A", P.key_a);
+    ripple(ImVec2(t.b.x, t.b.y), t.ab_r, 5, glow);
+    ripple(ImVec2(t.a.x, t.a.y), t.ab_r, 4, glow);
     // ---- Start and Select: slanted pills with the name printed under them
     auto pill = [&](const SDL_FRect& rr, bool on, const char* label) {
         const ImVec2 c(rr.x + rr.w / 2, rr.y + rr.h * 0.45f);
@@ -340,6 +385,9 @@ void GamePlayer::draw_touch(ImDrawList* dl) {
         if (classic) {
             slanted_pill(dl, c, len, th, A(IM_COL32(0, 0, 0, 140)), th * 0.18f);
             slanted_pill(dl, c, len, th, A(on ? glow : body), on ? th * 0.12f : 0.f);
+        } else if (glass) {
+            slanted_pill(dl, c, len, th, A(on ? with_alpha(glow, 0.8f) : IM_COL32(255, 255, 255, 60)));
+            slanted_pill(dl, c, len * 0.86f, th * 0.45f, A(IM_COL32(255, 255, 255, on ? 60 : 30)), -th * 0.12f);
         } else slanted_pill(dl, c, len, th, A(on ? glow : IM_COL32(255, 255, 255, 120)));
         const float fs = std::max(8.f, std::round(rr.h * 0.42f / 8.f) * 8.f) * 0.75f;
         const ImVec2 ts = px->CalcTextSizeA(fs, FLT_MAX, 0, label);

@@ -147,12 +147,36 @@ bool generate_cpp(const Analysis& a, const std::string& out, const CodegenOption
     }
 
     std::vector<std::string> page_fn((size_t)nbanks * 16);
+    // a very big bank (bank 0 often has most of the game's code) is written in parts of about 512 KB
+    // (bank_00.cpp, bank_00_2.cpp...): the parts compile side by side on the processor's cores. (Smaller
+    // parts cost more in total: every file reads the headers again.)
+    const std::streamoff PART_BYTES = 512 * 1024;
+    for (int bank = 0; bank < nbanks; bank++)
+        for (int part = 2; part <= 16; part++) {
+            char fn[48]; snprintf(fn, sizeof fn, "%s/bank_%02X_%d.cpp", out.c_str(), bank, part);
+            std::remove(fn);                      // (parts left over from a bigger conversion before)
+        }
     for (int bank = 0; bank < nbanks; bank++) {
         std::ostringstream o;
         o << GEN_HEADER;
         o << "// ROM bank " << bank << "\n";
         bool any = false;
+        int part = 1;
+        auto flush_part = [&]() -> bool {
+            char fn[32];
+            if (part == 1) snprintf(fn, sizeof fn, "bank_%02X.cpp", bank);
+            else snprintf(fn, sizeof fn, "bank_%02X_%d.cpp", bank, part);
+            if (!write_file(out + "/" + fn, o.str(), err)) return false;
+            res.files.push_back(fn);
+            return true;
+        };
         for (int page = 0; page < 16; page++) {
+            if (any && o.tellp() > PART_BYTES) {
+                if (!flush_part()) return false;
+                part++;
+                o.str(""); o.clear();
+                o << GEN_HEADER << "// ROM bank " << bank << " (parte " << part << ")\n";
+            }
             u32 base = (u32)bank * 0x4000 + page * 0x400;
             std::vector<u32> ins;
             for (u32 off = base; off < base + 0x400 && off < n; off++) if (a.fl[off] & AF_START) ins.push_back(off);
@@ -196,9 +220,7 @@ bool generate_cpp(const Analysis& a, const std::string& out, const CodegenOption
             o << "}\n";
         }
         if (!any) continue;
-        char fn[32]; snprintf(fn, sizeof fn, "bank_%02X.cpp", bank);
-        if (!write_file(out + "/" + fn, o.str(), err)) return false;
-        res.files.push_back(fn);
+        if (!flush_part()) return false;
     }
 
     // RAM snippets (code the game copies to RAM, e.g. the OAM DMA routine). Every

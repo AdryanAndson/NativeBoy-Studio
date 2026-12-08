@@ -1,3 +1,6 @@
+#include <chrono>
+#include <atomic>
+#include <thread>
 #include "../core/mapper.h"
 #include "project.h"
 #include "perfis.h"
@@ -735,8 +738,8 @@ bool Project::step_export(const std::string& games_root, const Toolchain& tc, Bu
     }
     // the scenery map for the widescreen picture: the Studio plays the game by itself and keeps every place
     // it sees (made once, kept in analise/ while the ROM stays the same)
-    if (ini.get("versao_jogo", "") == "original") { if (log.line) log.line("Versão original: sem tela larga, o mapa do cenário não é necessário."); }
-    else if (!map_scenery_export(out_dir, log) && log.line) log.line("Aviso: o mapa do cenário não foi feito; o jogo funciona normalmente sem ele.");
+    if (ini.get("versao_jogo", "") == "original" && log.line) log.line("Versão original: sem tela larga, o mapa do cenário não é necessário.");
+    if (!map_scenery_export(out_dir, log) && log.line) log.line("Aviso: o mapa do cenário não foi feito; o jogo funciona normalmente sem ele.");
     if (ini.getb("instalador", true)) {
         std::string inst, ierr;
         bool ok = tc.win_target() ? make_installer_windows(out_dir, games_root, tc, log, ierr, inst) : make_deb(out_dir, games_root, log, ierr, inst);
@@ -1027,23 +1030,78 @@ void Project::set_user_function_name(int bank, int addr, const std::string& name
 // ---------------------------------------------------------------- the scenery map (widescreen)
 extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);
 
+// the scenery map made on a thread of its own (see map_prefetch_start)
+struct MapJob {
+    std::thread th;
+    std::atomic<bool> cancel{false}, done{false};
+    std::string key, err;
+    std::vector<u8> raw;
+    gb::MapStats st;
+    bool ok = false;
+    ~MapJob() { cancel = true; if (th.joinable()) th.join(); }
+};
+
+// how long to map and the key of the map for this ROM (secs <= 0: no map)
+static std::string map_key_of(const std::vector<u8>& rom, int secs) {
+    u32 crc = 0;
+    for (u8 b : rom) crc = (crc * 31u) ^ b;
+    char key[64]; snprintf(key, sizeof key, "%08X-%d-%d", crc, secs, Project::MAP_VERSION);
+    return key;
+}
+
+int Project::map_secs() const {
+    if (ini.get("versao_jogo", "") == "original") return 0;     // (no wide picture: nothing to map)
+    return map_seconds >= 0 ? map_seconds : (ini.getb("mapear_cenario", true) ? ini.geti("mapa_segundos", 120) : 0);
+}
+
+void Project::map_prefetch_start() {
+    const int secs = map_secs();
+    if (secs <= 0) return;
+    const std::string key = map_key_of(rom, secs);
+    if (ini.get("mapa_chave", "") == key && plat::file_exists(path("analise/mapa_cenario.cenario"))) return;   // already made
+    if (map_job && map_job->key == key) return;                                                              // being made
+    auto job = std::make_shared<MapJob>();
+    job->key = key;
+    MapJob* j = job.get();
+    std::vector<u8> r = rom;
+    const bool sgb = ini.getb("sgb", true);
+    job->th = std::thread([j, r, secs, sgb]() {
+        j->ok = gb::map_scenery(r, secs * 60, j->raw, j->err, [j](int) { return !j->cancel; }, &j->st, sgb) && !j->cancel;
+        j->done = true;
+    });
+    map_job = job;     // (a job for another key, if any, is stopped and dropped here)
+}
+
 bool Project::map_scenery_export(const std::string& out_dir, BuildLog& log) {
-    const int secs = map_seconds >= 0 ? map_seconds : (ini.getb("mapear_cenario", true) ? ini.geti("mapa_segundos", 120) : 0);
+    const int secs = map_secs();
     const std::string dst = plat::join(out_dir, "config/mapa_cenario.cenario");
     if (secs <= 0) { plat::remove_file(dst); return true; }
     // the same ROM and the same time: the map made before is still good
-    u32 crc = 0;
-    for (u8 b : rom) crc = (crc * 31u) ^ b;
-    char key[64]; snprintf(key, sizeof key, "%08X-%d-%d", crc, secs, MAP_VERSION);
+    const std::string key = map_key_of(rom, secs);
     const std::string cache = path("analise/mapa_cenario.cenario");
     if (ini.get("mapa_chave", "") != key || !plat::file_exists(cache)) {
-        if (log.line) log.line("Mapeando o cenário para a tela larga: o Studio joga sozinho " + std::to_string(secs) + " s, com 4 exploradores em volta...");
         std::vector<u8> raw; std::string err; gb::MapStats st;
-        const int frames = secs * 60;
-        bool ok = gb::map_scenery(rom, frames, raw, err, [&](int f) {
-            if (log.progress) log.progress(0.5f + 0.4f * f / frames);
-            return !(log.cancel && *log.cancel);
-        }, &st, ini.getb("sgb", true));
+        bool ok;
+        if (map_job && map_job->key == key) {
+            // made during the conversion: wait for it to finish (usually it already has)
+            if (!map_job->done && log.line) log.line("Terminando o mapa do cenário, que começou durante a conversão...");
+            while (!map_job->done) {
+                if (log.cancel && *log.cancel) { map_job.reset(); return false; }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            map_job->th.join();
+            ok = map_job->ok; raw.swap(map_job->raw); err = map_job->err; st = map_job->st;
+            map_job.reset();
+            if (ok && log.line) log.line("Mapa do cenário: feito em paralelo durante a conversão.");
+        } else {
+            map_job.reset();
+            if (log.line) log.line("Mapeando o cenário para a tela larga: o Studio joga sozinho " + std::to_string(secs) + " s, com 4 exploradores em volta...");
+            const int frames = secs * 60;
+            ok = gb::map_scenery(rom, frames, raw, err, [&](int f) {
+                if (log.progress) log.progress(0.5f + 0.4f * f / frames);
+                return !(log.cancel && *log.cancel);
+            }, &st, ini.getb("sgb", true));
+        }
         if (!ok) { if (log.line) log.line("Mapa do cenário: " + err); return false; }
         if (st.places == 0 || raw.size() < 64) {
             if (log.line) log.line("Mapa do cenário: o jogo não mostrou cenário que role (nada a mapear).");

@@ -1366,3 +1366,148 @@ void GamePlayer::toggle_version() {
     reset(); want_resize = true;
     notify(fid ? "Versão original: igual ao aparelho" : "Versão em qualidade alta");
 }
+
+// ---------------------------------------------------------------- pause screen (PC)
+// Big cards over the dimmed game: arrows / d-pad choose, Enter / A confirms, Esc / B goes back to the game.
+void GamePlayer::draw_pause(const SDL_Rect& area) {
+    const ui::Pal& P = ui::pal();
+    const float uis = std::max(100, std::min(NB_UI_MAX, cfg.geti("escala_interface", 100))) / 100.f;
+    ImGui::PushFont(nullptr, ui::base_size * uis);
+    const float fh = ImGui::GetFontSize(), W = (float)area.w, H = (float)area.h;
+    const ImVec2 o((float)area.x, (float)area.y);
+    ImGui::SetNextWindowPos(o);
+    ImGui::SetNextWindowSize(ImVec2(W, H));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+    ImGui::Begin("##pausa", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float appear = ui::ease_out((float)std::min(1.0, (ui::now() - menu_t0) / 0.18));
+    // the game stays visible, dimmed, with the theme's colour
+    dl->AddRectFilled(o, ImVec2(o.x + W, o.y + H), (P.shell_dark & 0x00FFFFFF) | ((ImU32)(170 * appear) << 24));
+
+    // ---- the cards
+    enum { A_CONT, A_SAVE, A_LOAD, A_REWIND, A_OPT, A_HOME };
+    struct Card { int id; ui::Icon ic; const char* label; std::string note; bool on; };
+    const bool has_quick = plat::file_exists(state_path(1));
+    const bool can_rewind = !fidelity() && cfg.getb("rebobinar", true);
+    std::vector<Card> cards = {
+        {A_CONT, ui::IC_PLAY, "Continuar", "Volta ao jogo", true},
+        {A_SAVE, ui::IC_SAVE, "Salvar", "Guarda este momento (F5)", !fidelity()},
+        {A_LOAD, ui::IC_FOLDER, "Carregar", has_quick ? slot_info(1) : std::string("Nada salvo ainda"), has_quick && !fidelity()},
+        {A_REWIND, ui::IC_REWIND, "Rebobinar", can_rewind ? "Volta alguns segundos no tempo" : "Desligado", can_rewind},
+        {A_OPT, ui::IC_GEAR, "Opções", "Imagem, som, controles...", true},
+        in_studio ? Card{A_HOME, ui::IC_RESET, "Reiniciar", "Começa de novo", true}
+                  : Card{A_HOME, ui::IC_HOME, "Tela inicial", "Salva e volta ao menu", true},
+    };
+    const int n = (int)cards.size();
+    const int cols = W >= fh * 40 ? 3 : 2, rows = (n + cols - 1) / cols;
+    // keyboard / controller moves (skipping cards that are off)
+    if (pause_dx || pause_dy) {
+        int s = pause_sel;
+        for (int tries = 0; tries < n; tries++) {
+            int c = s % cols + pause_dx, r = s / cols + pause_dy;
+            c = (c + cols) % cols; r = (r + rows) % rows;
+            s = std::min(n - 1, r * cols + c);
+            if (cards[s].on) break;
+        }
+        if (s != pause_sel) ui::sfx(ui::SFX_MOVE);
+        pause_sel = s; pause_dx = pause_dy = 0;
+    }
+    if (!cards[pause_sel].on) pause_sel = 0;
+    int chosen = -1;
+    if (pause_go) { chosen = pause_sel; pause_go = false; }
+
+    const float gap = fh * 0.8f;
+    const float cw = std::min(fh * 15.f, (W * 0.9f - gap * (cols - 1)) / cols);
+    const float ch = std::min(fh * 5.2f, (H * 0.6f - gap * (rows - 1)) / rows);
+    const float gw = cw * cols + gap * (cols - 1), gh = ch * rows + gap * (rows - 1);
+    const float title_fs = std::max(16.f, std::floor(std::min(fh * 2.2f, H / 12.f) / 8.f) * 8.f);
+    float y = o.y + std::max(fh, (H - gh - title_fs * 2.6f - fh * 2.5f) / 2) + (1 - appear) * fh * 2;
+    // ---- title: "PAUSADO" and the game
+    {
+        const char* t = "PAUSADO";
+        const ImVec2 ts = ui::font_pixel->CalcTextSizeA(title_fs, FLT_MAX, 0, t);
+        const ImVec2 tp(o.x + (W - ts.x) / 2, y);
+        dl->AddText(ui::font_pixel, title_fs, ImVec2(tp.x + title_fs / 8, tp.y + title_fs / 8), IM_COL32(0, 0, 0, 160), t);
+        dl->AddText(ui::font_pixel, title_fs, tp, IM_COL32(255, 255, 255, 255), t);
+        ui::stripe(dl, o.x + (W - ts.x) / 2, o.x + (W + ts.x) / 2, tp.y + ts.y + fh * 0.3f, 4);
+        y += ts.y + fh * 0.9f;
+        std::string sub = game_name;
+        if (play_seconds >= 60) sub += "   ·   " + play_time_text() + " de jogo";
+        if (version_choice() || fidelity()) sub += fidelity() ? "   ·   versão original" : "   ·   qualidade alta";
+        const ImVec2 ss = ImGui::CalcTextSize(sub.c_str());
+        dl->AddText(ImVec2(o.x + (W - ss.x) / 2, y), IM_COL32(255, 255, 255, 210), sub.c_str());
+        y += ss.y + fh * 1.2f;
+    }
+    const float x0 = o.x + (W - gw) / 2;
+    const bool show_focus = !pads.empty() || ImGui::GetIO().MouseDelta.x == 0;   // (keyboard / controller: the chosen one glows)
+    for (int i = 0; i < n; i++) {
+        const Card& c = cards[i];
+        const ImVec2 p(x0 + (i % cols) * (cw + gap), y + (i / cols) * (ch + gap));
+        ImGui::SetCursorScreenPos(p);
+        ImGui::PushID(i);
+        const bool click = ImGui::InvisibleButton("c", ImVec2(cw, ch)) && c.on;
+        const bool hov = ImGui::IsItemHovered() && c.on;
+        if (hov && (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0) && pause_sel != i) { pause_sel = i; ui::sfx(ui::SFX_MOVE); }
+        const bool down = ImGui::IsItemActive() && c.on;
+        ImGui::PopID();
+        if (click) chosen = i;
+        const bool sel = i == pause_sel;
+        const ImU32 ac = ui::accent(i % 5);
+        const float r = ui::theme_gb ? fh * 0.3f : fh * 0.7f, lift = sel ? fh * 0.15f : 0.f, dy = down ? fh * 0.12f : -lift;
+        const ImU32 face = c.on ? (sel ? P.card_hover : P.card) : (P.card & 0x00FFFFFF) | 0x90000000;
+        dl->AddRectFilled(ImVec2(p.x + 2, p.y + fh * 0.3f), ImVec2(p.x + cw + 2, p.y + ch + fh * 0.3f), IM_COL32(0, 0, 0, 90), r);
+        dl->AddRectFilled(ImVec2(p.x, p.y + dy), ImVec2(p.x + cw, p.y + ch + dy), face, r);
+        dl->AddRectFilled(ImVec2(p.x, p.y + dy), ImVec2(p.x + fh * 0.45f, p.y + ch + dy), c.on ? ac : IM_COL32(120, 120, 130, 160), r, ImDrawFlags_RoundCornersLeft);
+        if (sel && c.on) {
+            const int blink = show_focus ? (SDL_GetTicks() / 450) % 2 : 1;
+            dl->AddRect(ImVec2(p.x - 3, p.y + dy - 3), ImVec2(p.x + cw + 3, p.y + ch + dy + 3), blink ? ac : (ac & 0x00FFFFFF) | 0x99000000, r + 3, 0, 3.f);
+        }
+        const float is = ui::icon_size(std::min(ch * 0.42f, fh * 2.f));
+        const float ix = p.x + fh * 1.1f, cy = p.y + dy + ch / 2;
+        ui::draw_icon(dl, ImVec2(ix, cy - is / 2), c.ic, is, c.on ? 0 : IM_COL32(150, 150, 160, 200), c.on ? ac : IM_COL32(110, 110, 120, 200));
+        const float tx = ix + is + fh * 0.8f, maxw = p.x + cw - tx - fh * 0.6f;
+        float lfs = std::max(8.f, std::round(fh * 1.05f / 8.f) * 8.f);
+        while (lfs > fh * 0.7f && ui::font_pixel->CalcTextSizeA(lfs, FLT_MAX, 0, c.label).x > maxw) lfs -= 1;
+        dl->PushClipRect(ImVec2(tx, p.y + dy), ImVec2(p.x + cw - fh * 0.4f, p.y + ch + dy), true);
+        dl->AddText(ui::font_pixel, lfs, ImVec2(tx, cy - lfs * 0.95f), c.on ? P.card_text : P.card_dim, c.label);
+        dl->AddText(ImGui::GetFont(), fh * 0.82f, ImVec2(tx, cy + fh * 0.25f), P.card_dim, c.note.c_str(), nullptr, maxw);
+        dl->PopClipRect();
+    }
+    // ---- the keys, at the bottom
+    {
+        const char* hint = pads.empty() ? "Setas: escolher     Enter: confirmar     Esc: voltar ao jogo"
+                                        : "Direcional: escolher     A: confirmar     B: voltar ao jogo";
+        const ImVec2 hs = ImGui::CalcTextSize(hint);
+        const float hy = std::min(o.y + H - hs.y - fh * 0.8f, y + gh + fh * 1.6f);
+        dl->AddRectFilled(ImVec2(o.x + (W - hs.x) / 2 - fh * 0.8f, hy - fh * 0.3f), ImVec2(o.x + (W + hs.x) / 2 + fh * 0.8f, hy + hs.y + fh * 0.3f), IM_COL32(0, 0, 0, 110), fh);
+        dl->AddText(ImVec2(o.x + (W - hs.x) / 2, hy), IM_COL32(255, 255, 255, 200), hint);
+#ifndef __EMSCRIPTEN__
+        if (!in_studio) {     // closing the game, small, out of the way of the cards
+            const char* q = "Sair do jogo";
+            const ImVec2 qs = ImGui::CalcTextSize(q);
+            ImGui::SetCursorScreenPos(ImVec2(o.x + W - qs.x - fh * 1.6f, o.y + fh * 0.6f));
+            if (ImGui::Button(q)) { save_state(0); want_quit = true; }
+        }
+#endif
+    }
+    ImGui::End();
+    ImGui::PopFont();
+    if (chosen < 0) return;
+    ui::sfx(ui::SFX_OK);
+    switch (cards[chosen].id) {
+    case A_CONT: menu_open = false; break;
+    case A_SAVE: if (save_state(1)) notify("Jogo salvo. Para voltar a este momento: Carregar (ou F8)."); menu_open = false; break;
+    case A_LOAD: if (load_state(1)) notify("Momento salvo carregado."); menu_open = false; break;
+    case A_REWIND: menu_quick = false; want_tab = 0; break;      // (the "Jogo" section has the pictures of the last seconds)
+    case A_OPT: menu_quick = false; want_tab = menu_tab > 0 ? menu_tab : 1; break;
+    case A_HOME:
+        if (in_studio) { reset(); menu_open = false; }
+        else { save_state(0); start_screen = true; menu_open = false; }
+        break;
+    }
+}

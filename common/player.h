@@ -178,6 +178,12 @@ struct GamePlayer {
     void save_play_time();
     std::string play_time_text() const;
     void draw_start_screen(const SDL_Rect& area);
+    // pause screen (PC): Esc opens big cards first (continue, save, load, rewind, options, start screen);
+    // "Opções" opens the full menu, and Esc there comes back here
+    bool menu_quick = false, quick_seen_open = false;
+    int pause_sel = 0, pause_dx = 0, pause_dy = 0;
+    bool pause_go = false;
+    void draw_pause(const SDL_Rect& area);
     void draw_achievements_tab();
     void render_bloom(SDL_Renderer* r, const SDL_Rect& dst);
 
@@ -267,6 +273,8 @@ struct GamePlayer {
     } tpad;
     std::map<int64_t, uint16_t> fingers;     // finger -> buttons it holds (bit 8 = rewind, bit 9 = fast)
     uint8_t touch_bits = 0;                  // Game Boy buttons held by fingers
+    uint32_t touch_press_ms[8] = {};         // when each button was last pressed by a finger (the ring that spreads out)
+    uint32_t touch_last_ms = 0;              // the last touch (the buttons fade a little when left alone)
     bool rewind_touch_hold = false, fast_touch_hold = false;
     bool touch_seen = false;                 // a finger touched the screen (automatic mode shows the controls)
     bool portrait = false;                   // the screen is taller than wide

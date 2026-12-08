@@ -477,6 +477,34 @@ void GamePlayer::handle_event(const SDL_Event& e) {
             if (e.cbutton.button != SDL_CONTROLLER_BUTTON_GUIDE) return;
         }
     }
+#ifndef NB_MOBILE
+    if (menu_open && menu_quick && !ask_continue) {
+        if (e.type == SDL_KEYDOWN) {
+            const SDL_Scancode sc = e.key.keysym.scancode;
+            if (sc == SDL_SCANCODE_LEFT) pause_dx = -1;
+            if (sc == SDL_SCANCODE_RIGHT) pause_dx = 1;
+            if (sc == SDL_SCANCODE_UP) pause_dy = -1;
+            if (sc == SDL_SCANCODE_DOWN) pause_dy = 1;
+            if (!e.key.repeat && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER || sc == SDL_SCANCODE_SPACE || sc == keys[4] || sc == keys[7])) pause_go = true;
+            if (!e.key.repeat && (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_F1 || sc == SDL_SCANCODE_BACKSPACE || sc == keys[5])) menu_open = false;
+            if (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT))) { pause_go = false; want_fullscreen_toggle = true; }
+            if (sc == SDL_SCANCODE_F12) screenshot();
+            return;
+        }
+        if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+            switch (e.cbutton.button) {
+            case SDL_CONTROLLER_BUTTON_DPAD_LEFT: pause_dx = -1; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: pause_dx = 1; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_UP: pause_dy = -1; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_DOWN: pause_dy = 1; break;
+            case SDL_CONTROLLER_BUTTON_A: pause_go = true; break;
+            case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START: case SDL_CONTROLLER_BUTTON_GUIDE: menu_open = false; break;
+            default: break;
+            }
+            return;
+        }
+    }
+#endif
     if (remap_index >= 0) {
         if (remap_index < NBTN && e.type == SDL_KEYDOWN) {
             if (e.key.keysym.scancode != SDL_SCANCODE_ESCAPE) {
@@ -496,7 +524,16 @@ void GamePlayer::handle_event(const SDL_Event& e) {
     }
     if (e.type == SDL_KEYDOWN && !e.key.repeat) {
         SDL_Scancode sc = e.key.keysym.scancode;
-        if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_F1) { menu_open = !menu_open; return; }
+        if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_F1) {
+#ifndef NB_MOBILE
+            if (!menu_open) { menu_open = true; menu_quick = true; want_tab = -1; }
+            else if (!menu_quick) menu_quick = true;          // (the full menu goes back to the pause cards)
+            else menu_open = false;
+#else
+            menu_open = !menu_open;
+#endif
+            return;
+        }
         if (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT))) { want_fullscreen_toggle = true; return; }
         if (sc == SDL_SCANCODE_F12) { screenshot(); return; }
         if (sc == SDL_SCANCODE_F6) { toggle_gif(); return; }
@@ -507,7 +544,15 @@ void GamePlayer::handle_event(const SDL_Event& e) {
         if (sc == SDL_SCANCODE_TAB) fast = true;
     }
     if (e.type == SDL_KEYUP && e.key.keysym.scancode == SDL_SCANCODE_TAB) fast = false;
-    if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) menu_open = !menu_open;
+    if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+#ifndef NB_MOBILE
+        if (!menu_open) { menu_open = true; menu_quick = true; want_tab = -1; }
+        else if (!menu_quick) menu_quick = true;
+        else menu_open = false;
+#else
+        menu_open = !menu_open;
+#endif
+    }
     // with the menu open, Start closes it (the menu itself is navigated with the d-pad, A confirms, B goes back)
     if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_START && menu_open && !ask_continue) menu_open = false;
     if (e.type == SDL_CONTROLLERBUTTONDOWN && menu_open) {     // LB/RB switch tabs
@@ -1316,7 +1361,11 @@ void GamePlayer::draw_menu(const SDL_Rect& area) {
     feedback();
     if (ask_continue) { draw_continue_prompt(area); return; }
     if (start_screen && !menu_open) { draw_start_screen(area); return; }
-    if (!menu_open) { draw_topbar(area); g_menu_was_open = false; return; }
+    if (!menu_open) { draw_topbar(area); g_menu_was_open = false; quick_seen_open = false; return; }
+#ifndef NB_MOBILE
+    if (!quick_seen_open) { quick_seen_open = true; menu_quick = want_tab < 0; if (menu_quick) pause_sel = 0; }   // (opened just now)
+    if (menu_quick) { g_menu_was_open = false; draw_pause(area); return; }
+#endif
     float uis = std::max(100, std::min(NB_UI_MAX, cfg.geti("escala_interface", 100))) / 100.f;
 #ifdef NB_MOBILE
     g_menu_was_open = true;
@@ -1819,10 +1868,10 @@ void GamePlayer::draw_menu_content(float uis, bool fid) {
                 static const char* tq_names[] = {"Automático (aparecem ao tocar na tela)", "Sempre visíveis", "Nunca"};
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
                 combo_setting(cfg, "Botões na tela", "controles_toque", tq_ids, tq_names, 3, "auto");
-                static const char* te_ids[] = {"aparelho", "contorno"};
-                static const char* te_names[] = {"Teclas do aparelho (com relevo)", "Só o contorno (mais discreto)"};
+                static const char* te_ids[] = {"aparelho", "cristal", "contorno"};
+                static const char* te_names[] = {"Teclas do aparelho (com relevo)", "Cristal (vidro com borda colorida)", "Só o contorno (mais discreto)"};
                 ImGui::SetNextItemWidth(std::min(330.f * uis, ImGui::GetContentRegionAvail().x * 0.55f));
-                combo_setting(cfg, "Estilo dos botões", "toque_estilo", te_ids, te_names, 2, "aparelho");
+                combo_setting(cfg, "Estilo dos botões", "toque_estilo", te_ids, te_names, 3, "aparelho");
                 if (ui::icon_button(ui::IC_MOVE, "Ajustar posição e tamanho dos botões")) touch_edit_begin();
                 if (cfg.get("toque_pos_p", "") != "" || cfg.get("toque_pos_l", "") != "") {
                     ImGui::SameLine();
@@ -1835,6 +1884,16 @@ void GamePlayer::draw_menu_content(float uis, bool fid) {
                 if (ImGui::SliderInt(ui::L("Transparência"), &to, 15, 100, "%d%%")) cfg.seti("toque_opacidade", to);
                 bool vib = cfg.getb("vibrar_toque", true);
                 if (ui::check("Vibrar ao apertar", &vib)) { cfg.set("vibrar_toque", vib ? "1" : "0"); cfg.save(); }
+                if (vib) {
+                    static const char* vf_names[] = {"Leve", "Média", "Forte"};
+                    int vf = std::max(1, std::min(3, cfg.geti("vibrar_forca", 2))) - 1;
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(std::min(140.f * uis, ImGui::GetContentRegionAvail().x * 0.4f));
+                    if (ImGui::Combo("##vibrar_forca", &vf, vf_names, 3)) { cfg.seti("vibrar_forca", vf + 1); cfg.save(); }
+                }
+                bool ap = cfg.getb("toque_apagar", true);
+                if (ui::check("Deitado: botões mais transparentes quando parados", &ap)) { cfg.set("toque_apagar", ap ? "1" : "0"); cfg.save(); }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Depois de 4 segundos sem tocar, os botões ficam mais claros para mostrar o jogo.\nVoltam na hora, no próximo toque.");
                 ImGui::TextDisabled("Dá para apertar vários botões ao mesmo tempo e deslizar o dedo pelo direcional.\nOs botões redondos no alto: segurar o da esquerda volta no tempo, o do meio acelera e o da direita abre este menu.");
             }
             {

@@ -1,6 +1,7 @@
 // A NativeBoy project: one ROM plus everything recovered/generated from it.
 #pragma once
 #include <map>
+#include <memory>
 #include "../common/settings.h"
 #include "../recomp/analysis.h"
 #include "toolchain.h"
@@ -35,6 +36,11 @@ struct Project {
     int map_seconds = -1;
     static const int MAP_VERSION = 1;
     bool map_scenery_export(const std::string& out_dir, BuildLog& log);
+    // the map only needs the ROM: it is made in the background while the game is converted (compiling and
+    // checking), so it is usually ready when the game is exported
+    void map_prefetch_start();
+    int map_secs() const;
+    std::shared_ptr<struct MapJob> map_job;
     std::map<std::string, std::string> user_function_names() const;
     void set_user_function_name(int bank, int addr, const std::string& name);
     std::map<std::string, std::string> user_function_notes() const;      // notes, key "BB:AAAA"

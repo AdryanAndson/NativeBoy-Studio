@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "toolchain.h"
 #include "../common/platform.h"
 #include "../common/settings.h"
@@ -167,8 +168,19 @@ std::vector<std::pair<std::string, std::string>> Toolchain::env() const {
 }
 std::string Toolchain::font_file() const { return plat::join(app_dir, "assets/fonts/DejaVuSans.ttf"); }
 
-bool compile_many(const Toolchain& tc, const std::vector<std::pair<std::string, std::string>>& jobs,
+bool compile_many(const Toolchain& tc, const std::vector<std::pair<std::string, std::string>>& jobs_in,
                   const std::string& flags, const std::string& cwd, BuildLog& log, std::string& errors) {
+    // the biggest files first: the slow ones start right away and the small ones fill in at the end,
+    // so all the processor's cores stay busy until the last file
+    std::vector<std::pair<std::string, std::string>> jobs = jobs_in;
+    {
+        std::vector<std::pair<long long, size_t>> sz;
+        for (size_t i = 0; i < jobs.size(); i++) sz.push_back({plat::file_size(jobs[i].first), i});
+        std::stable_sort(sz.begin(), sz.end(), [](const std::pair<long long, size_t>& x, const std::pair<long long, size_t>& y) { return x.first > y.first; });
+        std::vector<std::pair<std::string, std::string>> sorted;
+        for (auto& e : sz) sorted.push_back(jobs_in[e.second]);
+        jobs.swap(sorted);
+    }
     std::mutex mu;
     size_t next = 0, done = 0;
     bool failed = false;

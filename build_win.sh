@@ -27,8 +27,8 @@ fi
 cat > "$OUT/studio.rc" <<RC
 1 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 1,26,0,0
-PRODUCTVERSION 1,26,0,0
+FILEVERSION 1,27,0,0
+PRODUCTVERSION 1,27,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -36,9 +36,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "NativeBoy"
       VALUE "FileDescription", "NativeBoy Studio"
-      VALUE "FileVersion", "1.26.0"
+      VALUE "FileVersion", "1.27.0"
       VALUE "ProductName", "NativeBoy Studio"
-      VALUE "ProductVersion", "1.26.0"
+      VALUE "ProductVersion", "1.27.0"
       VALUE "OriginalFilename", "NativeBoyStudio.exe"
     END
   END
