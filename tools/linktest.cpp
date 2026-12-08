@@ -10,8 +10,14 @@
 #include <thread>
 using namespace gb;
 
-static void run(Machine* m, int frames) {
-    for (int f = 0; f < frames && m->wram[0][0x10] != 1; f++) { m->run_frame(nullptr); m->apu->out.clear(); }
+// pace: the cable is made for games running at their own speed; with both machines free-running, the
+// system may pause one thread long enough for the other to send before the game on the far side is ready
+// (on the real handheld the byte is lost too), which made this test fail now and then
+static void run(Machine* m, int frames, int pace_us) {
+    for (int f = 0; f < frames && m->wram[0][0x10] != 1; f++) {
+        m->run_frame(nullptr); m->apu->out.clear();
+        if (pace_us) std::this_thread::sleep_for(std::chrono::microseconds(pace_us));
+    }
 }
 
 int main(int argc, char** argv) {
@@ -28,7 +34,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 100 && lb.status() != 2; i++) { lb.update(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
     if (lb.status() != 2) { printf("accept failed\n"); return 1; }
     a.link = &la; b.link = &lb;
-    std::thread ta(run, &a, 600), tb(run, &b, 600000);
+    std::thread ta(run, &a, 600, 2000), tb(run, &b, 600000, 0);
     ta.join();
     tb.join();
     char ra[6] = {0}, rb[6] = {0};

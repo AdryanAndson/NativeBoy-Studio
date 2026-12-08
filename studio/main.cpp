@@ -25,7 +25,7 @@
 #include <map>
 #include <memory>
 
-#define NB_VERSION "1.25.0"
+#define NB_VERSION "1.26.0"
 #ifdef _WIN32
 #define NB_PLAT "Windows x64"
 #define NB_TOOLCHAIN "GCC (w64devkit, incluído)"
@@ -220,7 +220,7 @@ struct App {
     char url_buf[256] = "";
     // Android: APK built on GitHub
     char gh_token[128] = "";
-    bool gh_remember = false, gh_loaded = false, android_open = false, web_open = false;
+    bool gh_remember = false, gh_loaded = false, android_open = false, web_open = false, adv_open = false;
     std::string web_url;                    // local address of "Testar no navegador"
 
     std::string projects_root() const { return prefs.get("pasta_projetos", plat::join(plat::join(plat::documents_dir(), "NativeBoy Studio"), "Projetos")); }
@@ -588,6 +588,7 @@ struct App {
     void draw_play(const SDL_Rect& area);
     void draw_decomp();
     void draw_convert();
+    void choose_version(const std::string& v);
     void draw_modify();
     void draw_settings();
     void draw_job_panel(float height);
@@ -632,6 +633,131 @@ static bool big_card(const char* id, const char* title, const char* desc, const 
         dl->AddText(ui::font_pixel, fs * 0.62f, tp, ui::theme_gb ? P.lcd[3] : IM_COL32(255, 255, 255, 255), tag);
     }
     dl->AddText(ui::font_text, fs * 0.95f, ImVec2(x0, p.y + 26 + isz), P.card_dim, desc, nullptr, size.x - 70);
+    ImGui::PopID();
+    return clicked;
+}
+
+// a numbered step title ("1  ESCOLHA A VERSÃO"); the number turns into a check mark when the step is done
+static void step_header(int n, const char* text, bool done) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float fs = ui::base_size, d = std::round(fs * 1.6f);
+    ImGui::Spacing();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImU32 ac = done ? ImGui::ColorConvertFloat4ToU32(ui::pal().ok) : ui::accent(n + 1);
+    dl->AddCircleFilled(ImVec2(p.x + d / 2, p.y + d / 2), d / 2, ac, 24);
+    if (done) ui::draw_icon(dl, ImVec2(p.x + (d - ui::icon_size(fs)) / 2, p.y + (d - ui::icon_size(fs)) / 2), ui::IC_CHECK, ui::icon_size(fs), IM_COL32(255, 255, 255, 255), IM_COL32(255, 255, 255, 160));
+    else {
+        char b[4]; snprintf(b, sizeof b, "%d", n);
+        const ImVec2 ts = ui::font_pixel->CalcTextSizeA(fs, FLT_MAX, 0, b);
+        dl->AddText(ui::font_pixel, fs, ImVec2(p.x + (d - ts.x) / 2 + 1, p.y + (d - ts.y) / 2), IM_COL32(255, 255, 255, 255), b);
+    }
+    dl->AddText(ui::font_pixel, fs, ImVec2(p.x + d + 12, p.y + (d - fs) / 2), ImGui::GetColorU32(ImGuiCol_Text), text);
+    ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, d + 6));
+}
+
+// a big selectable card for the version of the exported game, with a little picture of what it looks like
+// kind: 0 high quality (wide, smooth), 1 original (10:9, four greens, blocky), 2 both
+static bool version_card(const char* id, const char* title, const char* tag, const char* const lines[3], int kind, bool sel, ImVec2 size) {
+    ImGui::PushID(id);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("v", size);
+    const bool hov = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ui::Pal& P = ui::pal();
+    const ImU32 ac = kind == 0 ? ui::accent(3) : kind == 1 ? ui::accent(4) : ui::accent(1);
+    const float r = ui::theme_gb ? 6.f : 14.f, fs = ui::base_size;
+    dl->AddRectFilled(ImVec2(p.x + 2, p.y + 5), ImVec2(p.x + size.x + 2, p.y + size.y + 5), IM_COL32(0, 0, 0, 70), r);
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), sel || hov ? P.card_hover : P.card, r);
+    if (sel) dl->AddRect(ImVec2(p.x - 1, p.y - 1), ImVec2(p.x + size.x + 1, p.y + size.y + 1), ac, r + 1, 0, 4.f);
+    else if (hov) dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), ac, r, 0, 2.f);
+    dl->PushClipRect(p, ImVec2(p.x + size.x, p.y + size.y), true);
+    // ---- the little screen
+    const float ph = std::min(size.y - 40, 62.f), pw = ph * 1.5f;
+    const ImVec2 s0(p.x + 16, p.y + (size.y - ph) / 2 + 6);
+    auto wide = [&](ImVec2 a, float w, float h) {          // sky, sun, soft hills: smooth and wide
+        dl->AddRectFilledMultiColor(a, ImVec2(a.x + w, a.y + h), IM_COL32(90, 160, 240, 255), IM_COL32(90, 160, 240, 255), IM_COL32(190, 225, 255, 255), IM_COL32(190, 225, 255, 255));
+        dl->PushClipRect(a, ImVec2(a.x + w, a.y + h), true);
+        dl->AddCircleFilled(ImVec2(a.x + w * 0.78f, a.y + h * 0.3f), h * 0.13f, IM_COL32(255, 220, 90, 255), 20);
+        dl->AddCircleFilled(ImVec2(a.x + w * 0.25f, a.y + h * 1.25f), h * 0.75f, IM_COL32(70, 170, 90, 255), 40);
+        dl->AddCircleFilled(ImVec2(a.x + w * 0.72f, a.y + h * 1.35f), h * 0.7f, IM_COL32(50, 140, 75, 255), 40);
+        dl->PopClipRect();
+        dl->AddRect(a, ImVec2(a.x + w, a.y + h), IM_COL32(0, 0, 0, 120), 3, 0, 1.5f);
+    };
+    auto orig = [&](ImVec2 a, float h) {                    // four greens and big pixels, 10:9
+        const float w = h * 10 / 9, px = h / 9;
+        dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), IM_COL32(155, 188, 15, 255));
+        static const int hill[10] = {6, 5, 5, 4, 4, 5, 6, 6, 5, 6};
+        for (int x = 0; x < 10; x++) {
+            dl->AddRectFilled(ImVec2(a.x + x * px, a.y + hill[x] * px), ImVec2(a.x + (x + 1) * px, a.y + h), IM_COL32(48, 98, 48, 255));
+            dl->AddRectFilled(ImVec2(a.x + x * px, a.y + hill[x] * px), ImVec2(a.x + (x + 1) * px, a.y + (hill[x] + 1) * px), IM_COL32(139, 172, 15, 255));
+        }
+        dl->AddRectFilled(ImVec2(a.x + 7 * px, a.y + px), ImVec2(a.x + 9 * px, a.y + 3 * px), IM_COL32(15, 56, 15, 255));
+        dl->AddRect(a, ImVec2(a.x + w, a.y + h), IM_COL32(0, 0, 0, 120), 0, 0, 1.5f);
+        return w;
+    };
+    float tx;
+    if (kind == 0) { wide(s0, pw, ph); tx = s0.x + pw + 16; }
+    else if (kind == 1) { const float w = orig(ImVec2(s0.x + (pw - ph * 10 / 9) / 2, s0.y), ph); (void)w; tx = s0.x + pw + 16; }
+    else {
+        wide(s0, pw * 0.78f, ph * 0.78f);
+        orig(ImVec2(s0.x + pw * 0.42f, s0.y + ph * 0.36f), ph * 0.64f);
+        tx = s0.x + pw + 16;
+    }
+    // ---- the words
+    float tfs0 = std::floor(fs * 0.9f);
+    while (tfs0 > 9 && ui::font_pixel->CalcTextSizeA(tfs0, FLT_MAX, 0, title).x > p.x + size.x - tx - (sel ? 38 : 10)) tfs0 -= 1;
+    dl->AddText(ui::font_pixel, tfs0, ImVec2(tx, p.y + 14), P.card_text, title);
+    {
+        const float tfs = fs * 0.6f;
+        const ImVec2 ts = ui::font_pixel->CalcTextSizeA(tfs, FLT_MAX, 0, tag);
+        const float ty = p.y + 14 + tfs0 + 6;
+        dl->AddRectFilled(ImVec2(tx - 2, ty - 3), ImVec2(tx + ts.x + 10, ty + ts.y + 3), ac, 6);
+        dl->AddText(ui::font_pixel, tfs, ImVec2(tx + 4, ty), IM_COL32(255, 255, 255, 255), tag);
+    }
+    float ly = p.y + 14 + tfs0 + 6 + std::floor(fs * 0.6f) + 12;
+    const float lfs = fs * 0.84f;
+    for (int i = 0; i < 3 && ly + lfs < p.y + size.y - 4; i++) {
+        dl->AddText(ui::font_text, lfs, ImVec2(tx, ly), P.card_dim, lines[i], nullptr);
+        ly += lfs + 4;
+    }
+    dl->PopClipRect();
+    // ---- chosen: a round check in the corner
+    if (sel) {
+        const ImVec2 c(p.x + size.x - 20, p.y + 20);
+        dl->AddCircleFilled(c, 12, ac, 20);
+        const float is = ui::icon_size(fs * 0.9f);
+        ui::draw_icon(dl, ImVec2(c.x - is / 2, c.y - is / 2), ui::IC_CHECK, is, IM_COL32(255, 255, 255, 255), IM_COL32(255, 255, 255, 160));
+    }
+    ImGui::PopID();
+    if (clicked) ui::sfx(ui::SFX_OK);
+    return clicked;
+}
+
+// an option as a wide row: the whole row is clickable, with an on/off switch and a line that says what it does
+static bool option_row(const char* id, ui::Icon ic, const char* label, const char* desc, bool* v) {
+    ImGui::PushID(id);
+    const float fs = ui::base_size, w = ImGui::GetContentRegionAvail().x, h = std::round(fs * 2.9f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("o", ImVec2(w, h));
+    const bool hov = ImGui::IsItemHovered();
+    if (clicked) { *v = !*v; ui::sfx(ui::SFX_OK); }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ui::Pal& P = ui::pal();
+    const ImU32 on = ImGui::ColorConvertFloat4ToU32(P.ok);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h - 4), hov ? P.card_hover : (P.card & 0x00FFFFFF) | 0x90000000, 10);
+    const float is = ui::icon_size(fs * 1.2f);
+    ui::draw_icon(dl, ImVec2(p.x + 10, p.y + (h - 4 - is) / 2), ic, is, 0, *v ? on : ui::accent(2));
+    const float tx = p.x + 20 + is, sw = fs * 2.6f;
+    dl->AddText(ui::font_text, fs, ImVec2(tx, p.y + 6), P.card_text, label);
+    dl->PushClipRect(ImVec2(tx, p.y), ImVec2(p.x + w - sw - 20, p.y + h), true);
+    dl->AddText(ui::font_text, fs * 0.82f, ImVec2(tx, p.y + 8 + fs), P.card_dim, desc);
+    dl->PopClipRect();
+    // the switch
+    const float sh = fs * 1.3f, sx = p.x + w - sw - 12, sy = p.y + (h - 4 - sh) / 2;
+    dl->AddRectFilled(ImVec2(sx, sy), ImVec2(sx + sw, sy + sh), *v ? on : IM_COL32(120, 120, 135, 200), sh / 2);
+    const float kx = *v ? sx + sw - sh / 2 : sx + sh / 2;
+    dl->AddCircleFilled(ImVec2(kx, sy + sh / 2), sh / 2 - 3, IM_COL32(255, 255, 255, 255), 20);
+    if (hov) ImGui::SetTooltip("%s\n%s\n(clique para %s)", label, desc, *v ? "desligar" : "ligar");
     ImGui::PopID();
     return clicked;
 }
@@ -1396,6 +1522,24 @@ void App::draw_decomp() {
     }
 }
 
+// the version of the exported game. "alta" also turns the quality options on (the game's profile, when there is
+// one, still decides the wide picture: some games are better in the original shape)
+void App::choose_version(const std::string& v) {
+    proj->ini.set("versao_jogo", v);
+    if (v != "original") {
+        const GameProfile* gp = find_profile(proj->info.title, app_dir, &proj->rom);
+        if (gp) apply_profile(*gp, proj->ini);
+        else { proj->ini.set("padrao_widescreen", "1"); proj->ini.set("padrao_wide_inteligente", "1"); }
+        proj->ini.set("padrao_memoria_cenario", "1");
+        proj->ini.set("padrao_sem_limite_sprites", "1");
+        if (proj->ini.get("padrao_filtro", "nitido") == "nitido") proj->ini.set("padrao_filtro", "xbr4");
+        if (proj->ini.geti("padrao_cores_vivas", 0) == 0) proj->ini.seti("padrao_cores_vivas", 20);
+        proj->ini.set("hd_padrao", "1");
+    }
+    proj->save();
+    notify(v == "alta" ? "Versão: qualidade alta." : v == "original" ? "Versão: original, igual ao aparelho." : "As duas versões: o jogador escolhe na tela inicial do jogo.");
+}
+
 void App::draw_convert() {
     if (!proj) { screen = SC_HOME; return; }
     ui::title("CONVERTER PARA PC", 1.4f);
@@ -1405,89 +1549,102 @@ void App::draw_convert() {
     bool has_exe = plat::file_exists(proj->exe_path());
     Report rep = busy ? Report() : proj->make_report();
 
-    ImGui::BeginChild("steps", ImVec2(420, 0), ImGuiChildFlags_Borders);
-    {
-        static const char* names[7] = {"ROM selecionada", "Converter para PC", "Análise e tradução", "Relatório de compatibilidade", "Corrigir problemas", "Compilar", "Jogar no PC"};
-        const bool done[7] = {true, st >= ST_GENERATED, st >= ST_GENERATED, proj->verify.ran, proj->verify.ran && proj->verify.missing.empty() && proj->verify.identical, has_exe, has_exe};
-        ui::stepper(names, done, 7);
-    }
+    // ---- 1. which version of the game: picked with big cards across the whole width
+    const std::string ver = proj->ini.get("versao_jogo", "");
+    step_header(1, "ESCOLHA A VERSÃO DO JOGO", !ver.empty());
     ImGui::BeginDisabled(busy);
-    if (ui::icon_button(ui::IC_CONVERT, "CONVERTER PARA PC", ImVec2(-1, 48), true)) run_convert(false, 0);
-    ImGui::TextColored(COL_DIM, "Faz tudo automaticamente: descoberta, tradução,\ncompilação, verificação e correção.");
-    ImGui::SetNextItemWidth(120);
-    ImGui::SliderInt("rodadas de correção automática", &fix_iters, 0, 5);
-    ui::subsection(ui::IC_TOOLS, "Corrigir problemas");
-    if (ui::icon_button(ui::IC_TOOLS, "Corrigir automaticamente", ImVec2(-1, 0))) {
-        if (!proj->verify.missing.empty()) proj->add_entries(proj->verify.missing);
-        run_convert(false, 0);
-    }
-    if (ui::icon_button(ui::IC_DECOMP, "Descoberta mais longa (5 min de jogo)", ImVec2(-1, 0))) run_convert(true, 18000);
     {
-        bool ex = proj->ini.getb("explorar", true);
-        if (ImGui::Checkbox("Exploração automática (acha mais código)", &ex)) { proj->ini.set("explorar", ex ? "1" : "0"); proj->save(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Depois de jogar sozinho, o Studio volta a momentos salvos e tenta outros jeitos de jogar\n(andar, apertar botões, abrir menus), guardando os momentos que revelam código novo.\nMais código descoberto = menos partes emuladas no executável.");
+        const float gap = 14, w = ImGui::GetContentRegionAvail().x;
+        const bool row = w >= 840;
+        const float cw = row ? (w - gap * 2) / 3 : w, chh = row ? 132.f : 104.f;
+        static const char* L_ALTA[] = {"Tela larga 16:9", "Imagem suave em HD", "Sem piscadas, cores vivas"};
+        static const char* L_ORIG[] = {"Tela 10:9 do aparelho", "Pixels e cores originais", "Sem melhorias"};
+        static const char* L_AMBAS[] = {"Um jogo, duas versões", "Troca na tela inicial", "Começa na qualidade alta"};
+        if (version_card("alta", "QUALIDADE ALTA", "RECOMENDADA", L_ALTA, 0, ver == "alta", ImVec2(cw, chh))) choose_version("alta");
+        if (row) ImGui::SameLine(0, gap);
+        if (version_card("orig", "ORIGINAL", "FIEL", L_ORIG, 1, ver == "original", ImVec2(cw, chh))) choose_version("original");
+        if (row) ImGui::SameLine(0, gap);
+        if (version_card("ambas", "AS DUAS", "ESCOLHA NO JOGO", L_AMBAS, 2, ver == "ambas", ImVec2(cw, chh))) choose_version("ambas");
+        if (ver.empty()) ImGui::TextColored(ui::pal().warn, "Clique numa versão. Sem escolha, o jogo usa os ajustes de Modificar > Cores e melhorias.");
+        else ImGui::TextColored(COL_DIM, "Você pode mudar a qualquer momento: vale na próxima exportação.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Ajustar detalhes da imagem")) { close_player(); g_goto_tab = "Cores e melhorias"; go(ACT_MODIFY); }
     }
-    if (ui::icon_button(ui::IC_PAD, "Jogar para descobrir código (emulação)", ImVec2(-1, 0))) start_player(false);
-    if (ui::icon_button(ui::IC_FOLDER, "Importar log do jogo (missing_code.txt)", ImVec2(-1, 0))) {
-        std::string f = plat::open_file_dialog("Selecione config/missing_code.txt do jogo exportado", "Registro de código", "*.txt");
-        if (!f.empty()) { std::string err; int n = proj->import_missing(f, err); if (n < 0) error("Falha ao importar", err); else notify(std::to_string(n) + " novos pontos de entrada importados. Clique em CONVERTER."); }
+    ImGui::EndDisabled();
+
+    const float lw = std::max(460.f, ImGui::GetContentRegionAvail().x * 0.5f);
+    ImGui::BeginChild("steps", ImVec2(lw, 0), ImGuiChildFlags_Borders);
+    ImGui::BeginDisabled(busy);
+    // ---- 2. convert
+    step_header(2, "CONVERTER", st >= ST_GENERATED && proj->verify.ran);
+    if (ui::icon_button(ui::IC_CONVERT, "CONVERTER PARA PC", ImVec2(-1, 52), true)) run_convert(false, 0);
+    ImGui::PushStyleColor(ImGuiCol_Text, COL_DIM);
+    ImGui::TextWrapped("Faz tudo sozinho: descobre o código, traduz, compila, confere e corrige.");
+    ImGui::PopStyleColor();
+    // ---- 3. play and share
+    step_header(3, "JOGAR E COMPARTILHAR", plat::file_exists(proj->ini.get("pasta_exportada", "")) || !proj->ini.get("pasta_exportada", "").empty());
+    {
+        const float hw = (ImGui::GetContentRegionAvail().x - 10) / 2;
+        ImGui::BeginDisabled(!has_exe);
+        if (ui::icon_button(ui::IC_PLAY, "JOGAR NO PC", ImVec2(hw, 46), true)) {
+            if (!plat::launch(proj->exe_path(), "", proj->path("build"))) error("Não foi possível iniciar o jogo", "Execute manualmente: " + proj->exe_path());
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(has_exe ? "Abre o executável nativo que acabou de ser compilado." : "Converta primeiro (passo 2).");
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 10);
+        if (ui::icon_button(ui::IC_EXPORT, "EXPORTAR", ImVec2(hw, 46), true)) run_export(false);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cria a pasta do jogo em Meus Jogos, com atalho, e o que estiver ligado logo abaixo.");
     }
-    ImGui::SetNextItemWidth(140);
-    ImGui::InputTextWithHint("##me", "BB:AAAA", manual_entry, sizeof manual_entry);
-    ImGui::SameLine();
-    if (ImGui::Button("Adicionar entrada manual")) {
-        int n = proj->add_entries({manual_entry});
-        notify(n ? "Ponto de entrada adicionado." : "Formato inválido ou já existente (use banco:endereço, ex.: 01:4A3C).");
-    }
-    ui::subsection(ui::IC_PLAY, "Compilar e jogar");
-    if (ui::icon_button(ui::IC_GEAR, "Compilar novamente", ImVec2(-1, 0))) run_build_only();
-    ImGui::BeginDisabled(!has_exe);
-    if (ui::icon_button(ui::IC_PLAY, "JOGAR NO PC (executável nativo)", ImVec2(-1, 44), true)) {
-        if (!plat::launch(proj->exe_path(), "", proj->path("build"))) error("Não foi possível iniciar o jogo", "Execute manualmente: " + proj->exe_path());
-    }
+    ImGui::Spacing();
+    ImGui::TextColored(COL_DIM, "Junto com a exportação:");
     {
         bool one = proj->ini.getb("exe_unico", true);
-        if (ImGui::Checkbox("Gerar também um executável único (um arquivo só, fácil de compartilhar)", &one)) { proj->ini.set("exe_unico", one ? "1" : "0"); proj->save(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Além da pasta do jogo, cria \"Meus Jogos/Executável único/%s\": um único arquivo com o jogo,\nas imagens, as músicas e as configurações dentro. Ao abrir, ele se instala sozinho na pasta de dados\ndo usuário (onde ficam os saves). Para usar num pendrive, crie ao lado dele uma pasta \"<nome> - dados\".", (proj->exe_name + tc.exe_suffix()).c_str());
-    }
-    {
+        if (option_row("exe_unico", ui::IC_CART, "Executável único", "Um arquivo só, fácil de mandar para alguém.", &one)) { proj->ini.set("exe_unico", one ? "1" : "0"); proj->save(); }
         bool inst = proj->ini.getb("instalador", true);
-        if (ImGui::Checkbox("Gerar também um instalador (Windows: Instalar.exe; Linux: pacote .deb)", &inst)) { proj->ini.set("instalador", inst ? "1" : "0"); proj->save(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cria \"Meus Jogos/Instaladores\" com um instalador de verdade para o jogo:\n- Windows: instala para o usuário (sem administrador), cria atalhos e aparece em \"Aplicativos instalados\" com desinstalador.\n- Linux: pacote .deb que instala em /opt e aparece no menu de aplicativos; os saves ficam em ~/.local/share/nativeboy.");
-    }
-    {   // the scenery map for the widescreen picture (made once, while the ROM stays the same)
-        bool mp = proj->ini.getb("mapear_cenario", true);
-        if (ImGui::Checkbox("Mapear o cenário para a tela larga (o Studio joga sozinho antes de exportar)", &mp)) { proj->ini.set("mapear_cenario", mp ? "1" : "0"); proj->save(); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("O Studio joga o jogo sozinho, bem rápido, com exploradores andando em volta, e guarda os lugares que viu.\nO mapa vai junto com o jogo exportado: na tela larga, as laterais já aparecem completas\naté onde o jogador ainda não foi. É feito uma vez e reaproveitado enquanto a ROM for a mesma.");
-        if (mp) {
-            static const int secs[] = {60, 120, 300, 600};
-            static const char* names[] = {"1 minuto de jogo", "2 minutos de jogo", "5 minutos de jogo", "10 minutos de jogo"};
-            int cur = 1, have = proj->ini.geti("mapa_segundos", 120);
-            for (int k = 0; k < 4; k++) if (secs[k] == have) cur = k;
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(190);
-            if (ImGui::Combo("##mapa_tempo", &cur, names, 4)) { proj->ini.seti("mapa_segundos", secs[cur]); proj->save(); }
-            if (proj->ini.geti("mapa_lugares", 0) > 0) {
-                ImGui::TextDisabled("   Mapa atual: %d lugares, %d pedaços de cenário.", proj->ini.geti("mapa_lugares", 0), proj->ini.geti("mapa_pedacos", 0));
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Mapear de novo na próxima exportação")) { proj->ini.set("mapa_chave", ""); proj->save(); }
+        if (option_row("instalador", ui::IC_SAVE, "Instalador", "Windows: Instalar.exe. Linux: pacote .deb.", &inst)) { proj->ini.set("instalador", inst ? "1" : "0"); proj->save(); }
+        if (ver != "original") {   // (the scenery map only matters for the wide picture)
+            bool mp = proj->ini.getb("mapear_cenario", true);
+            if (option_row("mapa", ui::IC_MONITOR, "Mapear o cenário da tela larga", "O Studio joga antes e guarda os lugares vistos.", &mp)) { proj->ini.set("mapear_cenario", mp ? "1" : "0"); proj->save(); }
+            if (mp) {
+                static const int secs[] = {60, 120, 300, 600};
+                static const char* names[] = {"1 minuto", "2 minutos", "5 minutos", "10 minutos"};
+                int cur = 1, have = proj->ini.geti("mapa_segundos", 120);
+                for (int k = 0; k < 4; k++) if (secs[k] == have) cur = k;
+                ImGui::Indent(40);
+                ImGui::TextColored(COL_DIM, "Tempo jogando para mapear:");
+                for (int k = 0; k < 4; k++) {
+                    if (k) ImGui::SameLine();
+                    if (ImGui::RadioButton(names[k], cur == k)) { proj->ini.seti("mapa_segundos", secs[k]); proj->save(); }
+                }
+                if (proj->ini.geti("mapa_lugares", 0) > 0) {
+                    ImGui::TextDisabled("Mapa atual: %d lugares, %d pedaços de cenário.", proj->ini.geti("mapa_lugares", 0), proj->ini.geti("mapa_pedacos", 0));
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Mapear de novo")) { proj->ini.set("mapa_chave", ""); proj->save(); }
+                }
+                ImGui::Unindent(40);
             }
         }
     }
-    if (ImGui::Button("Exportar para Meus Jogos", ImVec2(-1, 0))) run_export(false);
-    {
-        std::string one = proj->ini.get("exe_unico_arquivo", "");
-        if (!one.empty() && plat::file_exists(one) && ImGui::Button("Abrir pasta do executável único", ImVec2(-1, 0))) plat::open_in_explorer(plat::parent(one));
-        std::string ins = proj->ini.get(tc.win_target() ? "instalador_windows" : "instalador_linux", "");
-        if (!ins.empty() && plat::file_exists(ins) && ImGui::Button("Abrir pasta dos instaladores", ImVec2(-1, 0))) plat::open_in_explorer(plat::parent(ins));
-    }
 #ifndef _WIN32
-    if (ImGui::Button("Exportar para Meus Jogos + versão Windows (.exe)", ImVec2(-1, 0))) {
+    if (ui::icon_button(ui::IC_MONITOR, "Exportar também a versão para Windows (.exe)", ImVec2(-1, 0))) {
         if (!tcw.ok && !tcw.detect_cross_windows(tc, user_dir)) error("Versão para Windows", tcw.problem);
         else run_export(true);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Compila o mesmo código traduzido também para Windows 10/11 64 bits, com o MinGW-w64.\nO resultado vai para \"Meus Jogos/%s (Windows)\" e pode ser copiado para um PC com Windows.", proj->name.c_str());
 #endif
+    {
+        const std::string one = proj->ini.get("exe_unico_arquivo", ""), ex = proj->ini.get("pasta_exportada", "");
+        const std::string ins = proj->ini.get(tc.win_target() ? "instalador_windows" : "instalador_linux", "");
+        bool any = false;
+        auto folder = [&](const char* label, const std::string& dir) {
+            if (any) ImGui::SameLine();
+            if (ui::icon_button(ui::IC_FOLDER, label)) plat::open_in_explorer(dir);
+            any = true;
+        };
+        if (!ex.empty() && plat::dir_exists(ex)) folder("Pasta do jogo", ex);
+        if (!one.empty() && plat::file_exists(one)) folder("Executável único", plat::parent(one));
+        if (!ins.empty() && plat::file_exists(ins)) folder("Instaladores", plat::parent(ins));
+    }
     // ---- Android
     if (!gh_loaded) {
         gh_loaded = true;
@@ -1530,10 +1687,41 @@ void App::draw_convert() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cria a pasta do projeto (para compilar com o Emscripten no seu computador: web/build.sh).");
         if (!wrepo.empty() && ImGui::SmallButton("Ver o repositório da versão web no GitHub")) plat::open_url(wrepo);
     }
-    if (ImGui::Button("Abrir pasta do executável", ImVec2(-1, 0))) plat::open_in_explorer(proj->path("build"));
-    if (ImGui::Button("Gerar pacote de diagnóstico (.zip)", ImVec2(-1, 0))) make_diagnostics();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Junta relatórios, registros de compilação e verificação e dados do sistema num .zip\npara enviar a quem for ajudar. Não inclui a ROM nem o código do jogo.");
-    ImGui::EndDisabled();
+    // ---- advanced: for when the report shows missing code
+    ImGui::SetNextItemOpen(adv_open || (proj->verify.ran && !proj->verify.missing.empty()), ImGuiCond_Once);
+    if ((adv_open = ImGui::CollapsingHeader("Avançado: corrigir problemas e achar mais código"))) {
+        if (ui::icon_button(ui::IC_TOOLS, "Corrigir automaticamente", ImVec2(-1, 0))) {
+            if (!proj->verify.missing.empty()) proj->add_entries(proj->verify.missing);
+            run_convert(false, 0);
+        }
+        if (ui::icon_button(ui::IC_DECOMP, "Descoberta mais longa (5 min de jogo)", ImVec2(-1, 0))) run_convert(true, 18000);
+        if (ui::icon_button(ui::IC_PAD, "Jogar para descobrir código (emulação)", ImVec2(-1, 0))) start_player(false);
+        {
+            bool ex = proj->ini.getb("explorar", true);
+            if (option_row("explorar", ui::IC_EYE, "Exploração automática", "Tenta outros caminhos e acha mais código.", &ex)) { proj->ini.set("explorar", ex ? "1" : "0"); proj->save(); }
+        }
+        ImGui::TextColored(COL_DIM, "Rodadas de correção automática:");
+        for (int k = 0; k <= 5; k++) {
+            if (k) ImGui::SameLine();
+            char lb[8]; snprintf(lb, sizeof lb, "%d", k);
+            if (ImGui::RadioButton(lb, fix_iters == k)) fix_iters = k;
+        }
+        if (ui::icon_button(ui::IC_GEAR, "Compilar novamente", ImVec2(-1, 0))) run_build_only();
+        if (ui::icon_button(ui::IC_FOLDER, "Importar log do jogo (missing_code.txt)", ImVec2(-1, 0))) {
+            std::string f = plat::open_file_dialog("Selecione config/missing_code.txt do jogo exportado", "Registro de código", "*.txt");
+            if (!f.empty()) { std::string err; int n = proj->import_missing(f, err); if (n < 0) error("Falha ao importar", err); else notify(std::to_string(n) + " novos pontos de entrada importados. Clique em CONVERTER."); }
+        }
+        ImGui::SetNextItemWidth(140);
+        ImGui::InputTextWithHint("##me", "BB:AAAA", manual_entry, sizeof manual_entry);
+        ImGui::SameLine();
+        if (ImGui::Button("Adicionar entrada manual")) {
+            int n = proj->add_entries({manual_entry});
+            notify(n ? "Ponto de entrada adicionado." : "Formato inválido ou já existente (use banco:endereço, ex.: 01:4A3C).");
+        }
+        if (ImGui::Button("Abrir pasta do executável", ImVec2(-1, 0))) plat::open_in_explorer(proj->path("build"));
+        if (ImGui::Button("Gerar pacote de diagnóstico (.zip)", ImVec2(-1, 0))) make_diagnostics();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Junta relatórios, registros de compilação e verificação e dados do sistema num .zip\npara enviar a quem for ajudar. Não inclui a ROM nem o código do jogo.");
+    }
     ImGui::EndDisabled();
     ImGui::EndChild();
     ImGui::SameLine();

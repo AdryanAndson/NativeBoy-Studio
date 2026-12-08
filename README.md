@@ -47,6 +47,16 @@ NomeDoJogo.exe   SDL2.dll   LEIA-ME.txt
 assets\  (fontes, mods\, hd\)    config\  (settings.ini, cheats.txt)    saves\
 ```
 
+Novidades da versão 1.26 (escolha da versão e tela do Converter mais simples):
+
+- Na tela "Converter para PC", o primeiro passo é escolher a versão do jogo em três cartões grandes, com uma prévia de como fica:
+  - **Qualidade alta**: tela larga 16:9 quando o jogo permite, imagem suave em HD, sem piscadas de sprites e cores mais vivas.
+  - **Original**: igual ao aparelho, com tela 10:9, pixels nítidos, cores originais e sem melhorias. O mapa do cenário é pulado, porque não é usado.
+  - **As duas**: um jogo só, e o jogador troca entre as duas na tela inicial do jogo, na linha "Versão: < Qualidade alta >".
+- A tela foi reorganizada em 3 passos numerados: 1. versão, 2. converter, 3. jogar e compartilhar.
+- As opções viraram linhas grandes com chave liga/desliga e uma frase explicando cada uma. A linha inteira é clicável.
+- As ferramentas de correção ficaram juntas em "Avançado". Elas abrem sozinhas quando o relatório aponta código faltando.
+
 Novidades da versão 1.25 (jogo mais leve):
 
 - O desenho da tela e o som foram reescritos por dentro: a tela agora é montada um bloco de 8 pontos por vez, e canais de som em silêncio não gastam mais tempo. O resultado é idêntico ponto a ponto e amostra a amostra ao de antes (conferido pelo teste novo `ppucheck` e por comparação do som).

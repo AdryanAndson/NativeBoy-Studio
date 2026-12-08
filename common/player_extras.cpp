@@ -674,11 +674,12 @@ void GamePlayer::draw_start_screen_phone(const SDL_Rect& area, float uis) {
         y += sz.y + fh * 1.2f;
     }
     // ---- the buttons
-    enum { I_CONT, I_NEW, I_LOAD, I_OPT };
+    enum { I_CONT, I_NEW, I_LOAD, I_OPT, I_VER };
     struct Item { int id; const char* label; std::string note; ui::Icon ic; };
     std::vector<Item> items;
     if (has_auto) items.push_back({I_CONT, "Continuar", slot_info(0), ui::IC_PLAY});
     items.push_back({I_NEW, has_auto ? "Novo jogo" : "Começar", has_auto ? "" : "Jogo novo", has_auto ? ui::IC_RESET : ui::IC_PLAY});
+    if (version_choice()) items.push_back({I_VER, fidelity() ? "Versão: Original" : "Versão: Alta", "toque para trocar", ui::IC_MONITOR});
     items.push_back({I_LOAD, "Carregar", "", ui::IC_SAVE});
     items.push_back({I_OPT, "Opções", "", ui::IC_GEAR});
     const int n = (int)items.size();
@@ -750,6 +751,7 @@ void GamePlayer::draw_start_screen_phone(const SDL_Rect& area, float uis) {
     case I_NEW: reset(); start_screen = false; notify(has_auto ? "Novo jogo (o save do cartucho continua valendo)" : "Bom jogo!"); break;
     case I_LOAD: start_load = true; break;
     case I_OPT: menu_open = true; want_tab = 1; break;
+    case I_VER: toggle_version(); break;
     default: break;
     }
     ImGui::End();
@@ -836,10 +838,11 @@ void GamePlayer::draw_start_screen(const SDL_Rect& area) {
         return;
     }
     // the selection moves with keyboard / controller (see handle_event) or the mouse
-    enum { I_CONT, I_NEW, I_LOAD, I_OPT, I_QUIT };
+    enum { I_CONT, I_NEW, I_LOAD, I_OPT, I_QUIT, I_VER };
     std::vector<std::pair<int, std::string>> items;
     if (has_auto) items.push_back({I_CONT, "Continuar  (" + slot_info(0) + ")"});
     items.push_back({I_NEW, "Novo jogo"});
+    if (version_choice()) items.push_back({I_VER, fidelity() ? "Versão:  < Original >" : "Versão:  < Qualidade alta >"});
     items.push_back({I_LOAD, "Carregar estado salvo"});
     items.push_back({I_OPT, "Opções"});
 #ifndef __EMSCRIPTEN__
@@ -891,6 +894,7 @@ void GamePlayer::draw_start_screen(const SDL_Rect& area) {
     case I_LOAD: start_load = true; break;
     case I_OPT: menu_open = true; want_tab = 1; break;
     case I_QUIT: want_quit = true; break;
+    case I_VER: toggle_version(); break;
     default: break;
     }
     ImGui::SetWindowFontScale(uis);
@@ -1354,4 +1358,11 @@ void GamePlayer::draw_xray_overlay(const SDL_Rect& area) {
     ImGui::End();
     ImGui::PopStyleColor(4);
     ImGui::PopFont();
+}
+
+void GamePlayer::toggle_version() {
+    const bool fid = !fidelity();
+    cfg.set("fidelity", fid ? "1" : "0"); cfg.save();
+    reset(); want_resize = true;
+    notify(fid ? "Versão original: igual ao aparelho" : "Versão em qualidade alta");
 }

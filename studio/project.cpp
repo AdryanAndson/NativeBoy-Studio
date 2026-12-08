@@ -662,6 +662,12 @@ bool Project::step_export(const std::string& games_root, const Toolchain& tc, Bu
         s.set("sgb_borda", ini.get("padrao_sgb_borda", "1"));
         auto packs = plat::list_dir(path("hd"), true);
         if (!packs.empty() && ini.getb("hd_padrao", false)) s.set("pacote_hd", packs[0]);
+        // the version picked in Converter: high quality, the original (as on the handheld) or both, with the
+        // choice on the game's start screen (no choice made: the settings above as they are, as before)
+        const std::string ver = ini.get("versao_jogo", "");
+        if (ver == "original") { s.set("fidelity", "1"); s.set("escolher_versao", "0"); }
+        else if (ver == "alta") { s.set("fidelity", "0"); s.set("escolher_versao", "0"); }
+        else if (ver == "ambas") { s.set("fidelity", "0"); s.set("escolher_versao", "1"); s.set("tela_inicial", "1"); }
         s.save();
     }
     if (plat::file_exists(path("mods/cheats.txt"))) plat::copy_file(path("mods/cheats.txt"), plat::join(out_dir, "config/cheats.txt"));
@@ -729,7 +735,8 @@ bool Project::step_export(const std::string& games_root, const Toolchain& tc, Bu
     }
     // the scenery map for the widescreen picture: the Studio plays the game by itself and keeps every place
     // it sees (made once, kept in analise/ while the ROM stays the same)
-    if (!map_scenery_export(out_dir, log) && log.line) log.line("Aviso: o mapa do cenário não foi feito; o jogo funciona normalmente sem ele.");
+    if (ini.get("versao_jogo", "") == "original") { if (log.line) log.line("Versão original: sem tela larga, o mapa do cenário não é necessário."); }
+    else if (!map_scenery_export(out_dir, log) && log.line) log.line("Aviso: o mapa do cenário não foi feito; o jogo funciona normalmente sem ele.");
     if (ini.getb("instalador", true)) {
         std::string inst, ierr;
         bool ok = tc.win_target() ? make_installer_windows(out_dir, games_root, tc, log, ierr, inst) : make_deb(out_dir, games_root, log, ierr, inst);

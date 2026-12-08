@@ -311,6 +311,9 @@ struct GamePlayer {
     void reset();
     void notify(const std::string& s);
     bool fidelity() const { return cfg.getb("fidelity", false); }
+    // "As duas" versões: the player switches between high quality and the original on the start screen
+    bool version_choice() const { return cfg.getb("escolher_versao", false); }
+    void toggle_version();
 
     std::string saves_dir() const;
     std::string config_dir() const;
